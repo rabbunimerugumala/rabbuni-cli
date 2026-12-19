@@ -636,6 +636,8 @@ def _run_repl(
         history=history,
         completer=RabbuniCompleter(),
         complete_while_typing=True,
+        complete_in_thread=False,
+        reserve_space_for_menu=0,
         key_bindings=kb,
     )
 
@@ -657,7 +659,7 @@ def _run_repl(
                 f" │ {agent.stats.turns}t"
                 f" │ {config.theme}"
             )
-        return HTML(
+        text = (
             f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
             f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
             f" │ {agent.stats.turns}t"
@@ -665,11 +667,16 @@ def _run_repl(
             f" │ theme:{config.theme}"
             f" │ {cwd_name}"
         )
+        return HTML(text)
 
+    need_rule = True
     while True:
         try:
             cols = shutil.get_terminal_size((80, 24)).columns
-            ui.print_prompt_rule()
+            if need_rule:
+                ui.print_prompt_rule()
+                need_rule = False
+            sys.stdout.flush()
             if cols < 52:
                 prompt_text = HTML("<prompt>r</prompt><prompt-sym>❯</prompt-sym> ")
                 placeholder = HTML("<placeholder>Ask anything or /help…</placeholder>")
@@ -684,9 +691,11 @@ def _run_repl(
                 bottom_toolbar=bottom_toolbar,
                 placeholder=placeholder,
                 multiline=False,
+                erase_when_done=False,
             )
         except KeyboardInterrupt:
             ui.print_info("Use [bold]/exit[/bold] or Ctrl+D to quit.")
+            need_rule = True
             continue
         except EOFError:
             ui.print_info("Goodbye!")
@@ -699,6 +708,7 @@ def _run_repl(
             ui.print_info("Goodbye!")
             break
         if cleaned.startswith("/"):
+            need_rule = True
             if not _handle_slash_command(cleaned, agent, config, client, ui):
                 break
             continue
@@ -710,6 +720,7 @@ def _run_repl(
             ui.print_warning("\nInterrupted.")
         except OllamaError as exc:
             ui.print_error(str(exc))
+        need_rule = True
 
     return 0
 

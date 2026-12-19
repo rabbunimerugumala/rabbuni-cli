@@ -319,7 +319,13 @@ class RabbuniAgent:
 
         t = self.ui.theme
         spinner = Spinner("dots", text=Text(f" thinking ({self.config.model})…", style=t.muted), style=t.primary)
-        with Live(spinner, console=self.ui.console, refresh_per_second=12, transient=False) as live:
+        with Live(
+            spinner,
+            console=self.ui.console,
+            refresh_per_second=12,
+            transient=True,
+            vertical_overflow="ellipsis",
+        ) as live:
             for chunk in stream:
                 if chunk.thinking:
                     thinking_parts.append(chunk.thinking)
@@ -335,12 +341,13 @@ class RabbuniAgent:
                 if chunk.done:
                     tok_speed = chunk.tokens_per_second
                     eval_tokens = chunk.eval_count
-            if header_shown:
-                live.update(self.ui.render_response_panel("".join(content_parts), streaming=False))
-            else:
-                live.update(Text(""))
 
-        return "".join(content_parts), "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
+        # Print the final full panel exactly once after Live cleanly erases its temporary buffer.
+        full_text = "".join(content_parts)
+        if header_shown and full_text:
+            self.ui.console.print(self.ui.render_response_panel(full_text, streaming=False))
+
+        return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
 
     def _execute_tool_with_ui(self, name: str, args: Dict[str, Any]) -> str:
         spec = self.tools.get(name)

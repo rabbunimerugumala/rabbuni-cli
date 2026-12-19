@@ -144,3 +144,23 @@ def test_agent_undo_export_and_dynamic_owner(tmp_path: Path) -> None:
     assert agent.undo_last_turn() is True
     assert agent.stats.turns == 0
     assert agent.undo_last_turn() is False
+
+
+def test_agent_live_stream_prints_single_response_panel() -> None:
+    fake = FakeOllamaClient(
+        [
+            [
+                StreamChunk(content="Hello ", done=False),
+                StreamChunk(content="world!", done=False),
+                StreamChunk(content="", done=True, eval_count=6, eval_duration_ns=200_000_000),
+            ]
+        ]
+    )
+    ui, buf = _make_ui()
+    agent = RabbuniAgent(config=Config(model="qwen2.5:7b"), client=fake, ui=ui)
+
+    answer = agent.run_turn("Hi", live_stream=True)
+    rendered = buf.getvalue()
+    assert answer == "Hello world!"
+    assert rendered.count("✦ rabbuni") == 1
+    assert rendered.count("Hello world!") == 1

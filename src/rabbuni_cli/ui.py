@@ -375,9 +375,10 @@ class TerminalUI:
         )
 
     def print_prompt_rule(self) -> None:
-        """Draw a subtle themed divider above the dark-mode prompt input line."""
+        """Draw a subtle themed divider above the dark-mode prompt without auto-wrapping."""
         t = self.theme
-        self.console.print(Rule(style=t.border, characters="─"))
+        cols = max(10, (self.console.width or 80) - 1)
+        self.console.print(Text("─" * cols, style=t.border), no_wrap=True, overflow="crop")
 
     def print_assistant_header(self) -> None:
         t = self.theme
