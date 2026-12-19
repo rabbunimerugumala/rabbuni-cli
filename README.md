@@ -28,7 +28,7 @@ Created by **Rabbuni Merugumala** · Commands: `rabbuni` / `rcli`
 | **Multi-Backend Support** | **Local Ollama** (default, free & offline), **Google AI Studio** (API key), or **any OpenAI-compatible endpoint** (Groq, OpenRouter, LM Studio, vLLM, etc.). |
 | **Low-RAM Laptop Friendly** | No GPU required when using an API key — run the full CLI on any basic laptop! |
 | **Masked & Env-Var Keys** | API keys use hidden input (`/key`), are always masked in display (`AIza••••1234`), and support `RABBUNI_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`. |
-| **4 Built-in Color Themes** | `ocean` (default cyan/violet), `emerald`, `amber`, and `rose` — switch live with `/theme <name>`. |
+| **4 Dark-Mode Color Themes** | `ocean` (default), `emerald`, `amber`, and `rose` — themes answers, headings, inline code, code blocks, tables, prompt input, and autocomplete menu live with `/theme <name>`. |
 | **Interactive Setup Wizard** | Anyone can run `rabbuni setup` to configure their name, backend provider, API key (if used), model, theme, context size, and approval mode in 15 seconds. |
 | **Safe Editing with Diffs** | Colorized unified diffs before `write_file` / `edit_file`, plus `[y] yes · [a] always (session) · [N] no` prompts (or `/mode auto`). |
 | **8 Local Agent Tools** | `list_dir`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`, `save_memory`, `system_info`. |
@@ -208,6 +208,25 @@ rabbuni --model qwen2.5:7b --theme amber "explain this repository"
 | `rabbuni --auto` | Auto-approve edits and shell commands for this run |
 | `rabbuni --no-stream` | Print completed Markdown blocks instead of live streaming |
 | `rabbuni --version` / `-v` | Show installed version |
+
+---
+
+## Dark-Mode Themes & Output Text Colors
+
+Every response card (`✦ rabbuni`), prompt input line, divider rule, bottom status bar, and autocomplete dropdown menu is styled for comfortable dark-mode reading. Switch live anytime inside chat with **`/theme <name>`** (or `rabbuni --theme <name>`).
+
+| Output Part | `ocean` (default) | `emerald` | `amber` | `rose` |
+|---|---|---|---|---|
+| **Normal paragraph text** | `#E2E8F0` (soft cool white) | `#ECFDF5` (soft mint white) | `#FEF3C7` (warm cream) | `#FFE4E6` (soft blush) |
+| **Headings (`#`, `##`, `###`)** | `#22D3EE` / `#818CF8` / `#34D399` | `#34D399` / `#38BDF8` / `#4ADE80` | `#FBBF24` / `#FB923C` / `#4ADE80` | `#FB7185` / `#C084FC` / `#34D399` |
+| **Inline `` `code` ``** | `#22D3EE` on `#0F172A` | `#34D399` on `#06281E` | `#FBBF24` on `#1C1917` | `#FB7185` on `#1E1426` |
+| **Code blocks** | `one-dark` | `github-dark` | `monokai` | `dracula` |
+| **Table headers** | `#818CF8` (indigo) | `#38BDF8` (sky) | `#FB923C` (orange) | `#C084FC` (purple) |
+| **Bullets / numbers** | `#22D3EE` / `#818CF8` | `#34D399` / `#38BDF8` | `#FBBF24` / `#FB923C` | `#FB7185` / `#C084FC` |
+| **Prompt & popup bg** | `#0F172A` (active `#1E293B`) | `#06281E` (active `#0F3D2E`) | `#1C1917` (active `#292524`) | `#1E1426` (active `#31203D`) |
+
+- **Answer cards:** Borders highlight in the active theme accent while streaming and settle into a subtle dark border when finished.
+- **Prompt input:** Features a subtle top divider, soft eye-friendly typed text, muted placeholder hint, and a matching dark-mode autocomplete menu.
 
 ---
 
