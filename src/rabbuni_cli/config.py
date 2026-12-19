@@ -42,7 +42,7 @@ def get_memory_path() -> Path:
 
 @dataclass(frozen=True)
 class Theme:
-    """Terminal UI color palette."""
+    """Dark-mode-first terminal UI color palette."""
 
     name: str
     primary: str      # main brand accent
@@ -50,11 +50,13 @@ class Theme:
     success: str      # ok / ready / diff add
     warning: str      # caution / ask
     error: str        # fail / diff remove
-    muted: str        # captions / hints / borders
-    border: str       # panel borders
-    code_theme: str   # pygments theme for markdown code blocks
-    toolbar_bg: str   # prompt_toolkit bottom bar bg
-    toolbar_fg: str   # prompt_toolkit bottom bar fg
+    muted: str        # captions / hints / placeholders
+    border: str       # subtle panel & rule borders
+    text: str         # comfortable soft foreground for dark mode
+    code_theme: str   # dark pygments theme for code blocks
+    toolbar_bg: str   # dark surface bg for bars, menus & inline code
+    toolbar_fg: str   # foreground on dark surface bg
+    menu_active_bg: str  # highlighted autocomplete row bg
 
 
 THEMES: Dict[str, Theme] = {
@@ -67,9 +69,11 @@ THEMES: Dict[str, Theme] = {
         error="#FB7185",
         muted="#94A3B8",
         border="#334155",
-        code_theme="monokai",
+        text="#E2E8F0",
+        code_theme="one-dark",
         toolbar_bg="#0F172A",
         toolbar_fg="#CBD5E1",
+        menu_active_bg="#1E293B",
     ),
     "emerald": Theme(
         name="emerald",
@@ -80,9 +84,11 @@ THEMES: Dict[str, Theme] = {
         error="#F87171",
         muted="#94A3B8",
         border="#1E3A3A",
+        text="#ECFDF5",
         code_theme="github-dark",
         toolbar_bg="#06281E",
         toolbar_fg="#D1FAE5",
+        menu_active_bg="#0F3D2E",
     ),
     "amber": Theme(
         name="amber",
@@ -93,9 +99,11 @@ THEMES: Dict[str, Theme] = {
         error="#FB7185",
         muted="#A8A29E",
         border="#44403C",
+        text="#FEF3C7",
         code_theme="monokai",
         toolbar_bg="#1C1917",
-        toolbar_fg="#FEF3C7",
+        toolbar_fg="#FDE68A",
+        menu_active_bg="#292524",
     ),
     "rose": Theme(
         name="rose",
@@ -106,9 +114,11 @@ THEMES: Dict[str, Theme] = {
         error="#F43F5E",
         muted="#94A3B8",
         border="#3F2D46",
+        text="#FFE4E6",
         code_theme="dracula",
         toolbar_bg="#1E1426",
-        toolbar_fg="#FFE4E6",
+        toolbar_fg="#FECDD3",
+        menu_active_bg="#31203D",
     ),
 }
 

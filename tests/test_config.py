@@ -24,3 +24,28 @@ def test_config_invalid_theme_and_mode_fallback(tmp_path: Path) -> None:
     assert loaded.theme == "ocean"
     assert loaded.mode == "ask"
     assert loaded.get_theme() == THEMES["ocean"]
+
+
+def test_dark_mode_themes_and_response_panel() -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rabbuni_cli.ui import TerminalUI, build_rich_theme
+
+    for name, theme in THEMES.items():
+        rich_theme = build_rich_theme(theme)
+        assert "markdown.code" in rich_theme.styles
+        assert "markdown.h1" in rich_theme.styles
+        assert "table.header" in rich_theme.styles
+        assert theme.text.startswith("#")
+        assert theme.menu_active_bg.startswith("#")
+
+        buf = StringIO()
+        cfg = Config(theme=name, model="qwen2.5:7b")
+        ui = TerminalUI(cfg, console=Console(file=buf, width=80, theme=rich_theme))
+        ui.console.print(ui.render_response_panel("## Hello\n\n`code()` and **bold**"))
+        rendered = buf.getvalue()
+        assert "rabbuni" in rendered
+        assert "qwen2.5:7b" in rendered
+        assert "Hello" in rendered

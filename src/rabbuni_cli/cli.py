@@ -128,12 +128,24 @@ def _build_pt_style(config: Config) -> PTStyle:
     t = config.get_theme()
     return PTStyle.from_dict(
         {
+            # Typed prompt line (comfortable dark-mode colors)
+            "": t.text,
             "prompt": f"bold {t.primary}",
             "prompt-sym": f"bold {t.success}",
+            "placeholder": f"italic {t.muted}",
+            # Bottom status toolbar
             "bottom-toolbar": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
             "toolbar-accent": f"bg:{t.toolbar_bg} bold {t.primary}",
             "toolbar-warn": f"bg:{t.toolbar_bg} bold {t.warning}",
             "toolbar-ok": f"bg:{t.toolbar_bg} bold {t.success}",
+            # Dark-mode autocomplete dropdown menu (replaces bright default CMD popup)
+            "completion-menu": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
+            "completion-menu.completion": f"bg:{t.toolbar_bg} {t.text}",
+            "completion-menu.completion.current": f"bg:{t.menu_active_bg} bold {t.primary}",
+            "completion-menu.meta.completion": f"bg:{t.toolbar_bg} {t.muted}",
+            "completion-menu.meta.completion.current": f"bg:{t.menu_active_bg} {t.secondary}",
+            "scrollbar.background": f"bg:{t.toolbar_bg}",
+            "scrollbar.button": f"bg:{t.border}",
         }
     )
 
@@ -479,7 +491,8 @@ def _handle_slash_command(
             return True
         config.theme = arg
         config.save()
-        ui.print_success(f"Theme switched to [bold]{arg}[/bold].")
+        ui.apply_theme()
+        ui.print_success(f"Theme switched to [bold]{arg}[/bold] (prompt & answers updated).")
         return True
 
     if cmd == "/memory":
@@ -640,11 +653,16 @@ def _run_repl(
 
     while True:
         try:
-            prompt_text = HTML("<prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
+            ui.print_prompt_rule()
+            prompt_text = HTML("  <prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
+            placeholder = HTML(
+                "<placeholder>Ask anything, type /help for commands, or @file to attach…</placeholder>"
+            )
             user_input = session.prompt(
                 prompt_text,
                 style=_build_pt_style(config),
                 bottom_toolbar=bottom_toolbar,
+                placeholder=placeholder,
                 multiline=False,
             )
         except KeyboardInterrupt:

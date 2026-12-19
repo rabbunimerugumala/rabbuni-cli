@@ -11,8 +11,10 @@ from rich import box
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme as RichTheme
 
 from . import __app_name__, __owner__, __version__
 from .config import Config, Theme
@@ -39,16 +41,54 @@ LOGO_MARK = [
 ]
 
 
-def create_console() -> Console:
-    return Console(highlight=False, soft_wrap=False)
+def build_rich_theme(t: Theme) -> RichTheme:
+    """Build a dark-mode Rich theme so answers, headings, code, and tables follow the active palette."""
+    return RichTheme(
+        {
+            "markdown.text": t.text,
+            "markdown.paragraph": t.text,
+            "markdown.h1": f"bold {t.primary}",
+            "markdown.h2": f"bold {t.secondary}",
+            "markdown.h3": f"bold {t.success}",
+            "markdown.h4": f"bold {t.text}",
+            "markdown.strong": f"bold {t.text}",
+            "markdown.em": f"italic {t.toolbar_fg}",
+            "markdown.code": f"bold {t.primary} on {t.toolbar_bg}",
+            "markdown.code_block": t.text,
+            "markdown.item.bullet": f"bold {t.primary}",
+            "markdown.item.number": f"bold {t.secondary}",
+            "markdown.link": f"underline {t.secondary}",
+            "markdown.link_url": t.muted,
+            "markdown.block_quote": f"italic {t.muted}",
+            "markdown.hr": t.border,
+            "table.header": f"bold {t.secondary}",
+            "table.border": t.border,
+        }
+    )
+
+
+def create_console(theme: Optional[Theme] = None) -> Console:
+    if theme is None:
+        return Console(highlight=False, soft_wrap=False)
+    return Console(highlight=False, soft_wrap=False, theme=build_rich_theme(theme))
 
 
 class TerminalUI:
-    """High-craft terminal renderer supporting live themes, Markdown, code, and tables."""
+    """High-craft dark-mode terminal renderer supporting live themes, Markdown, code, and tables."""
 
     def __init__(self, config: Config, console: Optional[Console] = None):
         self.config = config
-        self.console = console or create_console()
+        self.console = console or create_console(config.get_theme())
+
+    def apply_theme(self) -> None:
+        """Refresh the console's active Rich theme immediately after /theme switch."""
+        if not hasattr(self.console, "file") or self.console.file is None:
+            self.console = create_console(self.config.get_theme())
+            return
+        try:
+            self.console.push_theme(build_rich_theme(self.config.get_theme()))
+        except Exception:  # noqa: BLE001
+            pass
 
     @property
     def theme(self) -> Theme:
@@ -157,6 +197,28 @@ class TerminalUI:
 
     def render_markdown(self, content: str) -> Markdown:
         return Markdown(content, code_theme=self.theme.code_theme, hyperlinks=True)
+
+    def render_response_panel(self, content: str, *, streaming: bool = False) -> Panel:
+        """Render an assistant answer inside a sleek dark-mode themed rounded card."""
+        t = self.theme
+        status = f" [{t.muted}]· streaming…[/]" if streaming else ""
+        title = f"[bold {t.primary}]✦[/] [bold {t.secondary}]rabbuni[/]{status}"
+        subtitle = f"[{t.muted}]{self.config.provider}:{self.config.model}[/]"
+        return Panel(
+            self.render_markdown(content),
+            title=title,
+            title_align="left",
+            subtitle=subtitle,
+            subtitle_align="right",
+            border_style=t.primary if streaming else t.border,
+            box=box.ROUNDED,
+            padding=(1, 2),
+        )
+
+    def print_prompt_rule(self) -> None:
+        """Draw a subtle themed divider above the dark-mode prompt input line."""
+        t = self.theme
+        self.console.print(Rule(style=t.border, characters="─"))
 
     def print_assistant_header(self) -> None:
         t = self.theme
