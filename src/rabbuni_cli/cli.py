@@ -16,7 +16,7 @@ from typing import Iterable, List, Optional
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text import HTML, FormattedText, to_formatted_text
+from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PTStyle
@@ -135,9 +135,8 @@ def _build_pt_style(config: Config) -> PTStyle:
             "prompt": f"bold {t.primary}",
             "prompt-sym": f"bold {t.success}",
             "placeholder": f"italic {t.muted}",
-            # Bottom cushion (transparent) + sleek dark status bar pinned at bottom
-            "bottom-toolbar": "bg:default",
-            "toolbar-bar": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
+            # Bottom status toolbar
+            "bottom-toolbar": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
             "toolbar-accent": f"bg:{t.toolbar_bg} bold {t.primary}",
             "toolbar-warn": f"bg:{t.toolbar_bg} bold {t.warning}",
             "toolbar-ok": f"bg:{t.toolbar_bg} bold {t.success}",
@@ -614,12 +613,6 @@ def _handle_slash_command(
     return True
 
 
-def _compute_bottom_cushion(rows: int) -> int:
-    """Return number of spacer rows below the prompt so input sits ~15% above bottom."""
-    total_below = max(2, min(6, round(rows * 0.15)))
-    return max(1, total_below - 1)
-
-
 def _format_toolbar_html(
     *,
     cols: int,
@@ -645,19 +638,19 @@ def _format_toolbar_html(
         tail = f" │ {mode} │ {turns}t"
         m = _fit(model, max_len - len(tail) - 1)
         return HTML(
-            f"<toolbar-bar> <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
+            f" <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
             f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t </toolbar-bar>"
+            f" │ {turns}t"
         )
 
     if cols < 76:
         tail = f" │ {mode} │ {turns}t │ {theme_name}"
-        head = _fit(f"{provider}:{model}", max_len - len(tail) - 4)
+        head = _fit(f"{provider}:{model}", max_len - len(tail) - 3)
         return HTML(
-            f"<toolbar-bar> <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
+            f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
             f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
             f" │ {turns}t"
-            f" │ {html_lib.escape(theme_name)} </toolbar-bar>"
+            f" │ {html_lib.escape(theme_name)}"
         )
 
     # Wide layout: drop optional cwd / ctx segments cleanly if space is tight
@@ -668,7 +661,7 @@ def _format_toolbar_html(
         f" │ theme:{theme_name}",
     ]
     base_tail = "".join(segments)
-    cwd_budget = max_len - len(base_tail) - len(f" {provider}:{model} ") - 5
+    cwd_budget = max_len - len(base_tail) - len(f" {provider}:{model} ") - 4
     if cwd_budget >= 10:
         cwd_short = _fit(cwd_name, min(24, cwd_budget - 3))
         tail = f"{base_tail} │ {cwd_short}"
@@ -688,7 +681,7 @@ def _format_toolbar_html(
             f" │ theme:{html_lib.escape(theme_name)}"
         )
 
-    head_budget = max_len - len(tail) - 4
+    head_budget = max_len - len(tail) - 3
     if head_budget < 8:
         tail = f" │ {mode} │ {turns}t │ theme:{theme_name}"
         tail_html = (
@@ -696,10 +689,10 @@ def _format_toolbar_html(
             f" │ {turns}t"
             f" │ theme:{html_lib.escape(theme_name)}"
         )
-        head_budget = max_len - len(tail) - 4
+        head_budget = max_len - len(tail) - 3
 
     head = _fit(f"{provider}:{model}", max(1, head_budget))
-    return HTML(f"<toolbar-bar> <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>{tail_html} </toolbar-bar>")
+    return HTML(f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>{tail_html}")
 
 
 def _run_repl(
@@ -737,20 +730,12 @@ def _run_repl(
         key_bindings=kb,
     )
 
-    # Gently push the initial prompt toward ~15% above the bottom edge (not stuck mid-screen)
-    term_size = shutil.get_terminal_size((80, 24))
-    estimated_banner_rows = 18 if ui.is_mobile else (17 if ui.is_compact else 13)
-    cushion = _compute_bottom_cushion(term_size.lines)
-    top_gap = max(0, term_size.lines - estimated_banner_rows - cushion - 4)
-    if top_gap > 0 and sys.stdout.isatty():
-        ui.console.print("\n" * top_gap, end="")
-
-    def bottom_toolbar() -> FormattedText:
-        sz = shutil.get_terminal_size((80, 24))
+    def bottom_toolbar() -> HTML:
+        cols = shutil.get_terminal_size((80, 24)).columns
         est = estimate_tokens(agent.messages)
         cwd_name = Path.cwd().name or str(Path.cwd())
-        bar_html = _format_toolbar_html(
-            cols=sz.columns,
+        return _format_toolbar_html(
+            cols=cols,
             provider=config.provider,
             model=config.model,
             mode=config.mode,
@@ -760,10 +745,6 @@ def _run_repl(
             theme_name=config.theme,
             cwd_name=cwd_name,
         )
-        spacer_lines = _compute_bottom_cushion(sz.lines)
-        fragments: List[tuple[str, str]] = [("class:bottom-toolbar", "\n" * spacer_lines)]
-        fragments.extend(to_formatted_text(bar_html))
-        return FormattedText(fragments)
 
     need_rule = True
     while True:

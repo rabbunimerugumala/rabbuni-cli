@@ -128,13 +128,3 @@ def test_prompt_session_kwargs_match_installed_prompt_toolkit() -> None:
         assert kw in init_params, f"{kw} missing from PromptSession.__init__"
     for kw in ("style", "bottom_toolbar", "placeholder", "multiline"):
         assert kw in prompt_params, f"{kw} missing from PromptSession.prompt"
-
-
-def test_bottom_cushion_anchors_prompt_near_bottom() -> None:
-    from rabbuni_cli.cli import _compute_bottom_cushion
-
-    assert _compute_bottom_cushion(16) == 1
-    assert _compute_bottom_cushion(24) == 3
-    assert _compute_bottom_cushion(32) == 4
-    assert _compute_bottom_cushion(40) == 5
-    assert _compute_bottom_cushion(60) == 5
