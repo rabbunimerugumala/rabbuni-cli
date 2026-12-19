@@ -91,7 +91,7 @@ def test_toolbar_never_wraps_and_escapes_html() -> None:
 
     from rabbuni_cli.cli import _format_toolbar_html
 
-    for cols in (38, 60, 80, 120):
+    for cols in (38, 50, 60, 75, 80, 100, 120):
         html_obj = _format_toolbar_html(
             cols=cols,
             provider="openai_compat",

@@ -621,23 +621,26 @@ def _format_toolbar_html(
     cwd_name: str,
 ) -> HTML:
     """Build a strictly single-line, XML-safe bottom toolbar so prompt_toolkit never wraps."""
-    max_len = max(16, cols - 2)
+    max_len = max(16, cols - 1)
     mode_cls = "toolbar-warn" if mode == "auto" else "toolbar-ok"
 
     def _fit(s: str, limit: int) -> str:
+        if limit <= 0:
+            return ""
         return s if len(s) <= limit else s[: max(1, limit - 1)] + "…"
 
     if cols < 52:
         tail = f" │ {mode} │ {turns}t"
-        m = _fit(model, max(6, max_len - len(tail) - 2))
+        m = _fit(model, max_len - len(tail) - 1)
         return HTML(
             f" <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
             f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
             f" │ {turns}t"
         )
+
     if cols < 76:
         tail = f" │ {mode} │ {turns}t │ {theme_name}"
-        head = _fit(f"{provider}:{model}", max(10, max_len - len(tail) - 3))
+        head = _fit(f"{provider}:{model}", max_len - len(tail) - 3)
         return HTML(
             f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
             f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
@@ -645,17 +648,46 @@ def _format_toolbar_html(
             f" │ {html_lib.escape(theme_name)}"
         )
 
-    cwd_short = _fit(cwd_name, max(8, min(28, max_len // 3)))
-    tail = f" │ {mode} │ {turns}t │ ~{est_tokens}/{num_ctx} ctx │ theme:{theme_name} │ {cwd_short}"
-    head = _fit(f"{provider}:{model}", max(12, max_len - len(tail) - 3))
-    return HTML(
-        f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
-        f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-        f" │ {turns}t"
-        f" │ ~{est_tokens}/{num_ctx} ctx"
-        f" │ theme:{html_lib.escape(theme_name)}"
-        f" │ {html_lib.escape(cwd_short)}"
-    )
+    # Wide layout: drop optional cwd / ctx segments cleanly if space is tight
+    segments = [
+        f" │ {mode}",
+        f" │ {turns}t",
+        f" │ ~{est_tokens}/{num_ctx} ctx",
+        f" │ theme:{theme_name}",
+    ]
+    base_tail = "".join(segments)
+    cwd_budget = max_len - len(base_tail) - len(f" {provider}:{model} ") - 4
+    if cwd_budget >= 10:
+        cwd_short = _fit(cwd_name, min(24, cwd_budget - 3))
+        tail = f"{base_tail} │ {cwd_short}"
+        tail_html = (
+            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f" │ {turns}t"
+            f" │ ~{est_tokens}/{num_ctx} ctx"
+            f" │ theme:{html_lib.escape(theme_name)}"
+            f" │ {html_lib.escape(cwd_short)}"
+        )
+    else:
+        tail = base_tail
+        tail_html = (
+            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f" │ {turns}t"
+            f" │ ~{est_tokens}/{num_ctx} ctx"
+            f" │ theme:{html_lib.escape(theme_name)}"
+        )
+
+    head_budget = max_len - len(tail) - 3
+    if head_budget < 8:
+        tail = f" │ {mode} │ {turns}t │ theme:{theme_name}"
+        tail_html = (
+            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f" │ {turns}t"
+            f" │ theme:{html_lib.escape(theme_name)}"
+        )
+        head_budget = max_len - len(tail) - 3
+
+    head = _fit(f"{provider}:{model}", max(1, head_budget))
+    return HTML(f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>{tail_html}")
 
 
 def _run_repl(
