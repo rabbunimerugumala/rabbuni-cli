@@ -60,7 +60,7 @@ def test_responsive_banner_and_tables() -> None:
     from rabbuni_cli.tools import build_default_tools
     from rabbuni_cli.ui import TerminalUI, build_rich_theme
 
-    cfg = Config(theme="ocean", model="qwen2.5:7b")
+    cfg = Config(theme="ocean", model="qwen2.5-coder:14b-instruct")
     rt = build_rich_theme(cfg.get_theme())
 
     for width in (40, 62, 96):
@@ -68,12 +68,14 @@ def test_responsive_banner_and_tables() -> None:
         ui = TerminalUI(cfg, console=Console(file=buf, width=width, theme=rt))
         ui.print_banner(ollama_online=True, ollama_version="0.31.2", model_count=1, memory_loaded=True)
         ui.print_help_table()
-        ui.print_models_table([ModelInfo(name="qwen2.5:7b", size_bytes=4_700_000_000, source="disk")], "qwen2.5:7b")
+        ui.print_models_table([ModelInfo(name="qwen2.5-coder:14b-instruct", size_bytes=9_000_000_000, source="disk")], "qwen2.5-coder:14b-instruct")
         ui.print_tools_table(build_default_tools(), set())
-        ui.print_status_table([("Model", "qwen2.5:7b"), ("Theme", "ocean")])
+        ui.print_status_table([("Model", "qwen2.5-coder:14b-instruct"), ("Theme", "ocean")])
         output = buf.getvalue()
         assert "RABBUNI CLI" in output
-        assert "qwen2.5:7b" in output
+        assert "16,384" in output
+        assert "qwen2.5-coder:14b-instruct" in output
+        assert "…" not in output or "Folder" in output
         if width < 52:
             assert ui.is_mobile is True
             assert "R >_ ✦" in output

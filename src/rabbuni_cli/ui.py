@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from rich import box
+from rich.align import Align
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -126,15 +127,58 @@ class TerminalUI:
         return (self.console.width or 80) < 76
 
     def build_mini_logo(self) -> Text:
-        """Ultra-compact single-line emblem for mobile / Termux screens."""
+        """Sleek centered emblem for mobile / Termux screens."""
         t = self.theme
         return Text.assemble(
-            ("╭─ ", t.border),
+            ("╭── ", t.border),
             ("R", f"bold {t.primary}"),
             (" >_ ", f"bold {t.success}"),
             ("✦", f"bold {t.secondary}"),
-            (" ─╮", t.border),
+            (" ──╮", t.border),
         )
+
+    def _build_title_line(self, *, compact: bool = False) -> Text:
+        """Consistent branded title line showing full app name, version, and active user."""
+        t = self.theme
+        line = Text()
+        line.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+        line.append(f"  v{__version__}", style=f"bold {t.secondary}")
+        if compact:
+            line.append(f"\nfor {self.config.owner_name}", style=t.muted)
+        else:
+            line.append(f"  ·  for {self.config.owner_name}", style=t.muted)
+        return line
+
+    def _build_banner_meta(
+        self,
+        *,
+        provider_label: str,
+        provider_line: str,
+        mode_color: str,
+        mem_label: str,
+        cwd_str: str,
+        pad_cols: int = 2,
+        include_ctx: bool = True,
+    ) -> Table:
+        """Full, non-truncated metadata table shared across all screen widths."""
+        t = self.theme
+        meta = Table.grid(padding=(0, pad_cols))
+        meta.add_column(style=f"bold {t.muted}", no_wrap=True)
+        meta.add_column(overflow="fold")
+        ctx_text = f"  [dim](ctx {self.config.num_ctx:,})[/dim]" if include_ctx else ""
+        meta.add_row(
+            "Model",
+            Text.from_markup(f"[bold {t.secondary}]{self.config.model}[/]{ctx_text}"),
+        )
+        meta.add_row(provider_label, Text.from_markup(provider_line))
+        meta.add_row(
+            "Mode",
+            Text.from_markup(
+                f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme:[/dim] [{t.primary}]{t.name}[/]  [dim]·  memory: {mem_label}[/dim]"
+            ),
+        )
+        meta.add_row("Folder", Text(cwd_str, style=t.text))
+        return meta
 
     def print_banner(
         self,
@@ -158,122 +202,125 @@ class TerminalUI:
 
         if self.config.is_remote_api():
             provider_line = (
-                f"[{t.success}]● key ready[/] [dim]{self.config.provider}[/dim]"
+                f"[{t.success}]● key ready[/]  [dim]{self.config.provider} API[/dim]"
                 if ollama_online
-                else f"[{t.warning}]○ key missing[/] [dim]{self.config.provider}[/dim]"
+                else f"[{t.warning}]○ key missing (/key)[/]  [dim]{self.config.provider} API[/dim]"
             )
             provider_label = "Provider"
         else:
-            provider_line = f"{status_dot}{ver_suffix} [dim]({model_count})[/dim]"
+            count_word = "1 local model" if model_count == 1 else f"{model_count} local models"
+            provider_line = f"{status_dot}{ver_suffix}  [dim]({count_word})[/dim]"
             provider_label = "Ollama"
 
-        # ── Mobile layout (< 52 columns): crisp mini logo + stacked key/value ──
+        # ── Mobile layout (< 52 columns): centered mini logo + full wrapped text ──
         if self.is_mobile:
-            max_cwd = max(14, width - 14)
-            short_cwd = cwd_str if len(cwd_str) <= max_cwd else "…" + cwd_str[-(max_cwd - 1):]
-            body = Text()
-            body.append_text(self.build_mini_logo())
-            body.append("\n")
-            body.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
-            body.append(f" v{__version__}\n", style=t.muted)
-            body.append(f"for {self.config.owner_name}\n", style=t.muted)
-            body.append("─" * max(12, width - 6) + "\n", style=t.border)
-
-            meta = Table.grid(padding=(0, 1))
-            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
-            meta.add_column(overflow="fold")
-            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]")
-            meta.add_row(provider_label, Text.from_markup(provider_line))
-            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/] · [{t.primary}]{t.name}[/]"))
-            meta.add_row("Dir", f"[{t.muted}]{short_cwd}[/]")
-
-            hint = Text.assemble(
-                ("\n/help", f"bold {t.primary}"),
-                (" · ", t.muted),
-                ("@file", f"bold {t.primary}"),
-                (" · ", t.muted),
-                ("/theme", f"bold {t.primary}"),
-                (" · ", t.muted),
-                ("/exit", f"bold {t.primary}"),
+            meta = self._build_banner_meta(
+                provider_label=provider_label,
+                provider_line=provider_line,
+                mode_color=mode_color,
+                mem_label=mem_label,
+                cwd_str=cwd_str,
+                pad_cols=1,
+                include_ctx=True,
             )
+            hint = Text(justify="center")
+            hint.append("/help", style=f"bold {t.primary}")
+            hint.append(" · ", style=t.muted)
+            hint.append("@file", style=f"bold {t.primary}")
+            hint.append(" · ", style=t.muted)
+            hint.append("/theme", style=f"bold {t.primary}")
+            hint.append(" · ", style=t.muted)
+            hint.append("/provider", style=f"bold {t.primary}")
+            hint.append(" · ", style=t.muted)
+            hint.append("/exit", style=f"bold {t.primary}")
+            title_mobile = Text(justify="center")
+            title_mobile.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+            title_mobile.append(f"  v{__version__}\n", style=f"bold {t.secondary}")
+            title_mobile.append(f"for {self.config.owner_name}", style=t.muted)
             panel = Panel(
-                Group(body, meta, hint),
+                Group(
+                    Align.center(self.build_mini_logo()),
+                    title_mobile,
+                    Rule(style=t.border, characters="─"),
+                    meta,
+                    Rule(style=t.border, characters="─"),
+                    hint,
+                ),
                 border_style=t.primary,
                 box=box.ROUNDED,
                 padding=(0, 1),
             )
-        # ── Compact / split-pane layout (52–75 columns): stacked logo + panel ──
+        # ── Compact / split-pane layout (52–75 columns): centered full logo + full text ──
         elif self.is_compact:
-            info = Text()
-            info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
-            info.append(f"  v{__version__}", style=t.muted)
-            info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
-            info.append("─" * max(20, min(48, width - 8)) + "\n", style=t.border)
-
-            meta = Table.grid(padding=(0, 2))
-            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
-            meta.add_column(overflow="fold")
-            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
-            meta.add_row(provider_label, Text.from_markup(provider_line))
-            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]· theme: {t.name} · mem: {mem_label}[/dim]"))
-            meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
-
-            hint = Text()
-            hint.append("\nTips: ", style=f"bold {t.muted}")
-            hint.append("/help", style=f"bold {t.primary}")
-            hint.append(" · ", t.muted)
-            hint.append("@file", style=f"bold {t.primary}")
-            hint.append(" · ", t.muted)
-            hint.append("/theme", style=f"bold {t.primary}")
-            hint.append(" · ", t.muted)
-            hint.append("/exit", style=f"bold {t.primary}")
-
+            meta = self._build_banner_meta(
+                provider_label=provider_label,
+                provider_line=provider_line,
+                mode_color=mode_color,
+                mem_label=mem_label,
+                cwd_str=cwd_str,
+                pad_cols=2,
+                include_ctx=True,
+            )
+            hint = Text.assemble(
+                ("Tips: ", f"bold {t.muted}"),
+                ("/help", f"bold {t.primary}"),
+                (" commands · ", t.muted),
+                ("@file", f"bold {t.primary}"),
+                (" attach · ", t.muted),
+                ("/theme", f"bold {t.primary}"),
+                (" colors · ", t.muted),
+                ("/exit", f"bold {t.primary}"),
+                (" quit", t.muted),
+            )
             panel = Panel(
-                Group(self.build_logo(), Text(""), info, meta, hint),
-                border_style=t.border,
+                Group(
+                    Align.center(self.build_logo()),
+                    Text(""),
+                    Align.center(self._build_title_line(compact=False)),
+                    Rule(style=t.border, characters="─"),
+                    meta,
+                    Text(""),
+                    Align.center(hint),
+                ),
+                border_style=t.primary,
                 box=box.ROUNDED,
-                padding=(1, 1),
+                padding=(1, 2),
             )
         # ── Wide desktop layout (>= 76 columns): sleek side-by-side banner ──
         else:
-            grid = Table.grid(padding=(0, 3))
-            grid.add_column(justify="left", no_wrap=True)
-            grid.add_column(justify="left")
+            meta = self._build_banner_meta(
+                provider_label=provider_label,
+                provider_line=provider_line,
+                mode_color=mode_color,
+                mem_label=mem_label,
+                cwd_str=cwd_str,
+                pad_cols=2,
+                include_ctx=True,
+            )
+            hint = Text.assemble(
+                ("\nTips: ", f"bold {t.muted}"),
+                ("/help", f"bold {t.primary}"),
+                (" commands · ", t.muted),
+                ("@file", f"bold {t.primary}"),
+                (" attach · ", t.muted),
+                ("Esc+Enter", f"bold {t.primary}"),
+                (" newline · ", t.muted),
+                ("/theme", f"bold {t.primary}"),
+                (" colors · ", t.muted),
+                ("/exit", f"bold {t.primary}"),
+                (" quit", t.muted),
+            )
 
-            info = Text()
-            info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
-            info.append(f"  v{__version__}", style=t.muted)
-            info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
-            info.append("─────────────────────────────────────────────\n", style=t.border)
+            divider_len = max(36, min(52, width - 28))
+            header_group = Group(
+                self._build_title_line(compact=False),
+                Text("─" * divider_len, style=t.border),
+            )
+            right_col = Group(header_group, meta, hint)
 
-            meta = Table.grid(padding=(0, 2))
-            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
-            meta.add_column()
-            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
-            if self.config.is_remote_api():
-                key_badge = (
-                    f"[{t.success}]● key ready[/]"
-                    if ollama_online
-                    else f"[{t.warning}]○ key missing (/key)[/]"
-                )
-                meta.add_row("Provider", Text.from_markup(f"{key_badge}  [dim]{self.config.provider} API[/dim]"))
-            else:
-                meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
-            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme: {t.name}  ·  memory: {mem_label}[/dim]"))
-            meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
-
-            hint = Text()
-            hint.append("\nTips: ", style=f"bold {t.muted}")
-            hint.append("/help", style=f"bold {t.primary}")
-            hint.append(" commands · ", style=t.muted)
-            hint.append("@file", style=f"bold {t.primary}")
-            hint.append(" attach · ", style=t.muted)
-            hint.append("Esc+Enter", style=f"bold {t.primary}")
-            hint.append(" newline · ", style=t.muted)
-            hint.append("/exit", style=f"bold {t.primary}")
-            hint.append(" quit", style=t.muted)
-
-            right_col = Group(info, meta, hint)
+            grid = Table.grid(padding=(0, 3), expand=True)
+            grid.add_column(justify="center", vertical="middle", no_wrap=True)
+            grid.add_column(justify="left", ratio=1)
             grid.add_row(self.build_logo(), right_col)
 
             panel = Panel(
