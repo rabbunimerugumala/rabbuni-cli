@@ -117,3 +117,30 @@ def test_agent_respects_user_denial_for_shell_tool() -> None:
     assert "skipped" in answer
     assert any("cancelled by user" in str(m.get("content", "")).lower() for m in agent.messages)
     assert estimate_tokens(agent.messages) > 0
+
+
+def test_agent_undo_export_and_dynamic_owner(tmp_path: Path) -> None:
+    fake = FakeOllamaClient(
+        [
+            [StreamChunk(content="First **answer**.", done=True)],
+        ]
+    )
+    cfg = Config(owner_name="Alex Rivera", model="qwen2.5:7b")
+    ui, _ = _make_ui()
+    agent = RabbuniAgent(config=cfg, client=fake, ui=ui)
+
+    sys_msg = agent.build_system_message()
+    assert "Alex Rivera" in sys_msg["content"]
+
+    agent.run_turn("Hello!", live_stream=False)
+    assert agent.stats.turns == 1
+    assert agent.stats.last_user_prompt == "Hello!"
+
+    out_md = agent.export_markdown(tmp_path / "chat.md")
+    text = out_md.read_text(encoding="utf-8")
+    assert "Alex Rivera" in text
+    assert "First **answer**." in text
+
+    assert agent.undo_last_turn() is True
+    assert agent.stats.turns == 0
+    assert agent.undo_last_turn() is False

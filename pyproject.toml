@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rabbuni-cli"
-version = "1.0.0"
-description = "Rabbuni CLI — A sleek, personal terminal-first AI coding agent powered by local Ollama."
+version = "1.1.0"
+description = "A sleek, personal terminal-first local coding assistant powered by Ollama with rich Markdown, code, tables, live diffs, local tools, and persistent memory."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 authors = [
     {name = "Rabbuni Merugumala", email = "rabbuni144@gmail.com"},
 ]
-keywords = ["ai", "agent", "cli", "ollama", "terminal", "local-llm", "coding-assistant"]
+keywords = ["ollama", "cli", "terminal", "coding-assistant", "local-llm", "developer-tools", "rich"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -32,6 +32,12 @@ dependencies = [
     "prompt-toolkit>=3.0.40",
     "pydantic>=2.0.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/rabbunimerugumala/rabbuni-cli"
+Repository = "https://github.com/rabbunimerugumala/rabbuni-cli"
+Issues = "https://github.com/rabbunimerugumala/rabbuni-cli/issues"
+Changelog = "https://github.com/rabbunimerugumala/rabbuni-cli/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [

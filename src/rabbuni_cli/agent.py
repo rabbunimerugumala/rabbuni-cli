@@ -40,6 +40,7 @@ class AgentStats:
     last_elapsed: float = 0.0
     total_eval_tokens: int = 0
     last_response: str = ""
+    last_user_prompt: str = ""
     always_allowed: Set[str] = field(default_factory=set)
 
 
@@ -103,7 +104,7 @@ class RabbuniAgent:
         self._tool_support_disabled_for: Set[str] = set()
 
     def build_system_message(self) -> Dict[str, str]:
-        parts = [self.config.system_prompt.strip()]
+        parts = [self.config.effective_system_prompt()]
         parts.append(f"\nCurrent working directory: {Path.cwd()}")
         memory = load_memory()
         if memory:
@@ -114,6 +115,53 @@ class RabbuniAgent:
         self.messages.clear()
         self.stats.turns = 0
         self.stats.last_response = ""
+        self.stats.last_user_prompt = ""
+
+    def undo_last_turn(self) -> bool:
+        """Remove the most recent user turn and any subsequent assistant/tool messages."""
+        last_user_idx = None
+        for idx in range(len(self.messages) - 1, -1, -1):
+            if self.messages[idx].get("role") == "user":
+                last_user_idx = idx
+                break
+        if last_user_idx is None:
+            return False
+        del self.messages[last_user_idx:]
+        self.stats.turns = sum(1 for m in self.messages if m.get("role") == "user")
+        self.stats.last_response = ""
+        return True
+
+    def export_markdown(self, output_path: Path) -> Path:
+        """Export the current conversation cleanly as a Markdown document."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            "# Rabbuni CLI Conversation Export",
+            "",
+            f"- **User:** {self.config.owner_name}",
+            f"- **Model:** `{self.config.model}`",
+            f"- **Turns:** {self.stats.turns}",
+            f"- **Working directory:** `{Path.cwd()}`",
+            "",
+            "---",
+            "",
+        ]
+        for msg in self.messages:
+            role = msg.get("role")
+            content = str(msg.get("content") or "").strip()
+            if role == "user":
+                lines.extend(["## You", "", content or "_(empty)_", ""])
+            elif role == "assistant":
+                if content:
+                    lines.extend(["## Rabbuni CLI", "", content, ""])
+                for call in msg.get("tool_calls") or []:
+                    fn = call.get("function") or {}
+                    lines.append(f"> Tool call: `{fn.get('name', 'unknown')}({fn.get('arguments', {})})`")
+                if msg.get("tool_calls"):
+                    lines.append("")
+            elif role == "tool":
+                lines.extend(["<details><summary>Tool output</summary>", "", "```text", content[:4000], "```", "", "</details>", ""])
+        output_path.write_text("\n".join(lines), encoding="utf-8")
+        return output_path
 
     def load_messages(self, messages: List[Dict[str, Any]]) -> None:
         self.messages = [m for m in messages if m.get("role") != "system"]
@@ -142,6 +190,7 @@ class RabbuniAgent:
 
         self.messages.append({"role": "user", "content": expanded})
         self.stats.turns += 1
+        self.stats.last_user_prompt = user_input
         self._trim_messages_if_needed()
 
         start_time = time.monotonic()

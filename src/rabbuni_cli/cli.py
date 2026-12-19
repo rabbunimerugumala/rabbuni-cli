@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable, List, Optional
@@ -49,6 +50,11 @@ SLASH_COMMANDS = {
     "/save": "Save current session: /save [name]",
     "/load": "Load saved session: /load <name>",
     "/sessions": "List saved sessions",
+    "/export": "Export chat to Markdown: /export [file.md]",
+    "/undo": "Undo the last user/assistant turn",
+    "/retry": "Re-run the last prompt",
+    "/diff": "Show git status and diff summary",
+    "/setup": "Run interactive first-time setup wizard",
     "/status": "Show session & system status table",
     "/copy": "Copy last assistant response",
     "/clear": "Clear conversation context",
@@ -180,6 +186,75 @@ def _run_doctor(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
     return 0 if ollama_bin else 1
 
 
+def _run_setup_wizard(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
+    """Interactive onboarding wizard so any user can personalize Rabbuni CLI quickly."""
+    t = ui.theme
+    ui.console.print()
+    ui.console.print(f"[bold {t.primary}]Rabbuni CLI Interactive Setup[/]")
+    ui.console.print(f"[{t.muted}]Press Enter to keep the current value shown in brackets.[/]\n")
+
+    def ask(label: str, default: str) -> str:
+        try:
+            raw = input(f"  {label} [{default}]: ").strip()
+            return raw or default
+        except (EOFError, KeyboardInterrupt):
+            return default
+
+    config.owner_name = ask("Your name", config.owner_name)
+    config.ollama_url = ask("Ollama server URL", config.ollama_url)
+    client.base_url = config.ollama_url.rstrip("/")
+
+    models = client.list_models(include_disk_fallback=True)
+    if models:
+        ui.console.print(f"\n  [{t.secondary}]Detected local models:[/]")
+        for idx, m in enumerate(models, start=1):
+            ui.console.print(f"    [{t.primary}]{idx}[/]. {m.name} [{t.muted}]({m.size_human})[/]")
+        choice = ask("Default model (number or name)", config.model)
+        if choice.isdigit() and 1 <= int(choice) <= len(models):
+            config.model = models[int(choice) - 1].name
+        else:
+            config.model = choice
+    else:
+        config.model = ask("Default Ollama model", config.model)
+
+    theme_choice = ask(f"Color theme ({', '.join(THEMES)})", config.theme).lower()
+    if theme_choice in THEMES:
+        config.theme = theme_choice
+
+    mode_choice = ask("Approval mode (ask / auto)", config.mode).lower()
+    if mode_choice in ("ask", "auto"):
+        config.mode = mode_choice
+
+    ctx_choice = ask("Context window (num_ctx)", str(config.num_ctx))
+    if ctx_choice.isdigit() and int(ctx_choice) >= 1024:
+        config.num_ctx = int(ctx_choice)
+
+    saved = config.save()
+    ui.console.print()
+    ui.print_success(f"Saved your profile to [bold]{saved}[/bold]!")
+    ui.print_info("Run [bold]rabbuni doctor[/bold] to verify or [bold]rabbuni[/bold] to launch.\n")
+    return 0
+
+
+def _show_git_diff(ui: TerminalUI) -> None:
+    try:
+        status = subprocess.run(
+            ["git", "status", "-sb"], capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace"
+        )
+        diff = subprocess.run(
+            ["git", "diff", "--stat"], capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace"
+        )
+        if status.returncode != 0:
+            ui.print_warning("Not inside a git repository.")
+            return
+        body = status.stdout.strip()
+        if diff.stdout.strip():
+            body += "\n\n" + diff.stdout.strip()
+        ui.console.print(ui.render_markdown(f"```text\n{body}\n```"))
+    except (OSError, subprocess.SubprocessError) as exc:
+        ui.print_warning(f"Could not read git status: {exc}")
+
+
 def _handle_slash_command(
     raw: str,
     agent: RabbuniAgent,
@@ -300,6 +375,40 @@ def _handle_slash_command(
 
     if cmd == "/sessions":
         ui.print_sessions_table(list_sessions())
+        return True
+
+    if cmd == "/export":
+        filename = arg or "rabbuni-chat-export.md"
+        out_path = agent.export_markdown(Path(filename).expanduser())
+        ui.print_success(f"Exported conversation to [bold]{out_path}[/bold].")
+        return True
+
+    if cmd == "/undo":
+        if agent.undo_last_turn():
+            ui.print_success("Removed the last turn.")
+        else:
+            ui.print_info("Nothing to undo.")
+        return True
+
+    if cmd == "/retry":
+        last = agent.stats.last_user_prompt
+        if not last:
+            ui.print_info("No previous prompt to retry.")
+            return True
+        agent.undo_last_turn()
+        ui.print_info(f"Retrying with [bold]{config.model}[/bold]…")
+        try:
+            agent.run_turn(last)
+        except OllamaError as exc:
+            ui.print_error(str(exc))
+        return True
+
+    if cmd == "/diff":
+        _show_git_diff(ui)
+        return True
+
+    if cmd == "/setup":
+        _run_setup_wizard(config, client, ui)
         return True
 
     if cmd == "/status":
@@ -462,6 +571,8 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             config.max_steps = int(val)
         elif key == "ollama_url":
             config.ollama_url = val
+        elif key == "owner_name":
+            config.owner_name = val
         else:
             ui.print_warning(f"Unknown or invalid setting: {key}={val}")
             return 1
@@ -483,6 +594,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     # Subcommand dispatch without breaking `rabbuni "freeform prompt"`
     if raw_args and raw_args[0] == "doctor":
         raise SystemExit(_run_doctor(config, client, ui))
+    if raw_args and raw_args[0] == "setup":
+        raise SystemExit(_run_setup_wizard(config, client, ui))
     if raw_args and raw_args[0] == "models":
         _select_best_model(config, client)
         ui.print_models_table(client.list_models(include_disk_fallback=True), config.model)

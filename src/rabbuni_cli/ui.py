@@ -101,7 +101,7 @@ class TerminalUI:
         info = Text()
         info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
         info.append(f"  v{__version__}", style=t.muted)
-        info.append(f"  ·  by {__owner__}\n", style=t.muted)
+        info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
         info.append("─────────────────────────────────────────────\n", style=t.border)
 
         meta = Table.grid(padding=(0, 2))
@@ -281,6 +281,11 @@ class TerminalUI:
             ("/save [name]", "Save the current conversation session"),
             ("/load <name>", "Load a previously saved session"),
             ("/sessions", "List saved conversation sessions"),
+            ("/export [file.md]", "Export the current conversation to Markdown"),
+            ("/undo", "Remove the last turn from conversation history"),
+            ("/retry", "Re-run your last prompt (great after /model switch)"),
+            ("/diff", "Show git status and diff summary for current repo"),
+            ("/setup", "Run the interactive setup wizard"),
             ("/status", "Show session stats, model, context, and system info"),
             ("/copy", "Copy the last assistant response to clipboard"),
             ("/clear", "Clear current conversation messages"),

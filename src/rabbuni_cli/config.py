@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 from dataclasses import asdict, dataclass, field
@@ -112,7 +113,21 @@ THEMES: Dict[str, Theme] = {
 }
 
 
-DEFAULT_SYSTEM_PROMPT = """You are Rabbuni CLI, a personal terminal-first AI engineering assistant created for Rabbuni Merugumala.
+def detect_default_user_name() -> str:
+    """Detect a friendly default display name for whoever installs the CLI."""
+    try:
+        user = getpass.getuser().strip()
+        if user:
+            return user
+    except Exception:  # noqa: BLE001
+        pass
+    return "Developer"
+
+
+def build_system_prompt(user_name: str) -> str:
+    """Generate the default system prompt tailored to the current user."""
+    name = (user_name or "Developer").strip()
+    return f"""You are Rabbuni CLI, a fast, local, terminal-first engineering assistant configured for {name}.
 You run locally via Ollama right inside the user's terminal.
 
 Guidelines:
@@ -127,6 +142,9 @@ Guidelines:
 """
 
 
+DEFAULT_SYSTEM_PROMPT = build_system_prompt("Developer")
+
+
 @dataclass
 class Config:
     """User configuration persisted to ~/.rabbuni/config.json."""
@@ -139,10 +157,13 @@ class Config:
     theme: str = "ocean"
     mode: str = "ask"  # "ask" (confirm risky tools) or "auto"
     show_thinking: bool = True
-    owner_name: str = "Rabbuni Merugumala"
-    system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    owner_name: str = field(default_factory=detect_default_user_name)
+    system_prompt: str = ""
     timeout_seconds: float = 180.0
     extra_options: Dict[str, object] = field(default_factory=dict)
+
+    def effective_system_prompt(self) -> str:
+        return self.system_prompt.strip() or build_system_prompt(self.owner_name)
 
     def get_theme(self) -> Theme:
         return THEMES.get(self.theme, THEMES["ocean"])

@@ -1,131 +1,202 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="Rabbuni CLI Icon" width="140" />
+<img src="assets/icon.png" alt="Rabbuni CLI Icon" width="144" />
 
 # Rabbuni CLI
 
-**A sleek, personal, terminal-first AI coding agent powered by local [Ollama](https://ollama.com).**
+**A sleek, personal, terminal-first local coding assistant powered by [Ollama](https://ollama.com).**
 
-Built by **Rabbuni Merugumala** — zero cloud fees, 100% private, rich Markdown/code/tables right in your terminal.
+Zero cloud fees · 100% private · Rich Markdown, syntax-highlighted code, formatted tables, live diffs & local tools — right inside your terminal.
 
-`rabbuni` · `rcli` · `qwen2.5:7b` · Windows / macOS / Linux
+[![Version](https://img.shields.io/badge/version-1.1.0-22D3EE?style=flat-square)](CHANGELOG.md)
+[![Python](https://img.shields.io/badge/python-3.10%2B-34D399?style=flat-square)](https://www.python.org/)
+[![Ollama](https://img.shields.io/badge/engine-Ollama-818CF8?style=flat-square)](https://ollama.com)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-64748B?style=flat-square)](#install-on-any-system)
+[![License: MIT](https://img.shields.io/badge/license-MIT-FBBF24?style=flat-square)](LICENSE)
+
+Created by **Rabbuni Merugumala** · Commands: `rabbuni` / `rcli`
 
 </div>
 
 ---
 
-## Features
+## Why Rabbuni CLI?
 
 | Feature | What you get |
 |---|---|
 | **Rich Terminal UI** | Geometric logo banner, rounded panels, live streaming Markdown, syntax-highlighted code blocks, aligned tables, spinners, and bottom status toolbar. |
 | **4 Built-in Color Themes** | `ocean` (default cyan/violet), `emerald`, `amber`, and `rose` — switch live with `/theme <name>`. |
-| **Local Ollama Integration** | Auto-detects installed Ollama binary & models (even offline via disk manifest scan), sets `num_ctx` cleanly, displays tokens/sec speed, and supports `/start` to launch `ollama serve`. |
-| **Native Tool-Calling Loop** | Autonomous multi-step loop with loop protection (`max_steps`), tool-call cards, reasoning/thinking panel support, and automatic chat-only fallback for non-tool models. |
-| **Safe Editing with Diffs** | Colorized unified diffs before `write_file` / `edit_file`, plus `[y] yes · [a] always (session) · [N] no` approval prompts (or `/mode auto`). |
+| **Local Ollama Engine** | Auto-detects installed Ollama binary & models (even offline via disk manifest scan), sets `num_ctx`, shows `tok/s` speed, and includes `/start` to launch `ollama serve`. |
+| **Interactive Setup Wizard** | Anyone can run `rabbuni setup` to configure their own name, model, Ollama URL, theme, context size, and approval mode in 10 seconds. |
+| **Safe Editing with Diffs** | Colorized unified diffs before `write_file` / `edit_file`, plus `[y] yes · [a] always (session) · [N] no` prompts (or `/mode auto`). |
 | **8 Local Agent Tools** | `list_dir`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`, `save_memory`, `system_info`. |
-| **Personal Memory & Sessions** | Persistent `~/.rabbuni/MEMORY.md` injected into every prompt + `/save`, `/load`, `/sessions`. |
-| **@file Mentions & Pipes** | Attach files inline with `@path/to/file`, run one-shot prompts, or pipe stdin directly. |
-| **Custom Brand Icon** | Includes high-res `assets/icon.png` and multi-size Windows `assets/icon.ico` (16–256px). |
+| **Power Workflow Commands** | `/export` to Markdown, `/undo`, `/retry`, `/diff`, `/save`, `/load`, `/sessions`, `/copy`, `/memory`. |
+| **@file Mentions & Pipes** | Attach files inline with `@path/to/file`, run one-shot commands, or pipe stdin from CMD/PowerShell/Bash. |
+| **Cross-Platform Installers** | One-command setup scripts for Windows (`install.ps1` + Desktop shortcut icon) and macOS/Linux (`install.sh`). |
 
 ---
 
-## Who This Is For
+## Install on Any System
 
-**Rabbuni CLI** is built for **Rabbuni Merugumala** (and any developer who wants a fast, private, terminal-only coding assistant running 100% locally on Ollama with no cloud subscriptions or API keys).
+Anyone can install and personalize **Rabbuni CLI** on their own computer in under 2 minutes.
 
----
+### Prerequisites
+1. **Python 3.10+** — [python.org/downloads](https://www.python.org/downloads/)
+2. **Ollama** — [ollama.com/download](https://ollama.com/download)
+3. Pull at least one local model (see the [hardware guide](#recommended-models-by-hardware) below):
+   ```bash
+   ollama pull qwen2.5:7b
+   ```
 
-## How to Run It
-
-### Step 1 — Start Ollama
-Make sure [Ollama](https://ollama.com) is installed and running:
+### Option A — Windows (One-Command Installer + Optional Desktop Icon)
 ```powershell
-ollama serve
-ollama list
+git clone https://github.com/rabbunimerugumala/rabbuni-cli.git
+cd rabbuni-cli
+.\install.ps1 -CreateShortcut
 ```
-If you don't have a model pulled yet:
-```powershell
-ollama pull qwen2.5:7b
-```
-> Tip: You can also launch `rabbuni` first and type **`/start`** inside the terminal to start `ollama serve` in the background.
+*(Omit `-CreateShortcut` if you don't want the Desktop shortcut with the custom `Rabbuni CLI` icon.)*
 
-### Step 2 — Install `rabbuni-cli`
-Clone the repo and install it globally as an editable package so `rabbuni` and `rcli` work from **any** folder:
-```powershell
+### Option B — macOS / Linux (One-Command Installer)
+```bash
+git clone https://github.com/rabbunimerugumala/rabbuni-cli.git
+cd rabbuni-cli
+chmod +x install.sh
+./install.sh
+```
+*(Automatically prefers `uv` or `pipx` when installed, otherwise falls back to `pip --user`.)*
+
+### Option C — Manual Install (Any OS)
+```bash
 git clone https://github.com/rabbunimerugumala/rabbuni-cli.git
 cd rabbuni-cli
 pip install --no-build-isolation -e .
 ```
 
-### Step 3 — Verify your setup
-```powershell
+### Option D — Run First-Time Setup (Personalize for Your Own Machine)
+```bash
+rabbuni setup
 rabbuni doctor
 ```
-This checks Python, the Ollama binary, whether the server is online, installed models, config/memory paths, and icon assets.
+Each user gets their **own** isolated profile under `~/.rabbuni/` (name, model, theme, memory, history, and saved sessions). Nothing is shared or sent to any cloud server.
 
-### Step 4 — Launch & use
+---
+
+## How to Run It
+
+### Windows Command Prompt (`cmd`)
+```cmd
+rabbuni doctor                                         :: check Ollama & setup
+rabbuni                                                :: launch interactive terminal (or: rcli)
+rabbuni "explain decorators with a table and code"     :: one-shot prompt
+type app.py | rabbuni "find bugs in this code"         :: pipe a file in
+rabbuni "summarize @README.md"                         :: attach a file inline
+```
+
+### Windows PowerShell
 ```powershell
-# Interactive terminal session (history, autocomplete, live bottom toolbar)
-rabbuni              # or short alias: rcli
-
-# One-shot question or task
-rabbuni "compare Python lists vs tuples in a table with code examples"
-
-# Pipe any file or command output directly into it
-Get-Content app.py | rabbuni "review this code for bugs"
-
-# Attach files inline using @path
-rabbuni "explain @src/rabbuni_cli/agent.py"
-
-# Run with one-time overrides
+rabbuni
+Get-Content app.py | rabbuni "review this file"
 rabbuni --model qwen2.5:7b --theme emerald --auto "inspect this project"
 ```
 
----
+### macOS / Linux (Bash / Zsh)
+```bash
+rabbuni
+cat app.py | rabbuni "review this file"
+rabbuni --model qwen2.5:7b --theme amber "explain this repository"
+```
 
-## How to Change Models & Customize Everything
+### CLI Subcommands & Flags
 
-You can switch the Ollama model, colors, approval mode, context size, or personal instructions at any time:
-
-| What you want to change | Command / Location |
+| Command | Purpose |
 |---|---|
-| **Pull a new local model** | `ollama pull <model-name>` (e.g., `ollama pull qwen2.5-coder:7b` or `ollama pull llama3.1:8b`) |
-| **List available models** | `rabbuni models` or `/models` inside chat |
-| **Switch model inside chat** | `/model <model-name>` (saves automatically as your default) |
-| **Switch model for one run** | `rabbuni --model <model-name> "your prompt"` |
-| **Switch model via CLI config** | `rabbuni config set model <model-name>` |
-| **Change context window** | `rabbuni config set num_ctx 32768` |
-| **Change temperature** | `rabbuni config set temperature 0.2` |
-| **Change color theme** | `/theme ocean` \| `/theme emerald` \| `/theme amber` \| `/theme rose` |
-| **Change tool approval mode** | `/mode ask` (confirm risky actions) or `/mode auto` |
-| **Edit your personal memory** | `/memory add I prefer Python 3.12` or edit `~/.rabbuni/MEMORY.md` |
-| **Edit full config / system prompt** | Edit `~/.rabbuni/config.json` (run `rabbuni config show` to see all values) |
-| **Change Ollama server URL** | `rabbuni config set ollama_url http://localhost:11434` |
-
-> **Auto-fallback note:** If you select a model that doesn't support native tool calling, Rabbuni CLI automatically switches that model to chat-only mode so it still works cleanly without crashing.
+| `rabbuni` / `rcli` | Start the interactive terminal session |
+| `rabbuni "<prompt>"` | Run a single prompt and exit |
+| `rabbuni setup` | Interactive first-time setup wizard (name, URL, model, theme, mode, ctx) |
+| `rabbuni doctor` | Full system diagnostics (Python, Ollama, models, config, memory, icon) |
+| `rabbuni models` | List installed Ollama models (live API + disk manifest scan) |
+| `rabbuni config show` | Display all current settings and config file path |
+| `rabbuni config set <key> <value>` | Update any setting (`model`, `theme`, `mode`, `num_ctx`, `temperature`, `owner_name`, `ollama_url`) |
+| `rabbuni --model <name>` / `-m` | Temporarily override the model for one run |
+| `rabbuni --theme <name>` | Temporarily override theme (`ocean`, `emerald`, `amber`, `rose`) |
+| `rabbuni --ctx <tokens>` | Temporarily override context window size |
+| `rabbuni --auto` | Auto-approve edits and shell commands for this run |
+| `rabbuni --no-stream` | Print completed Markdown blocks instead of live streaming |
+| `rabbuni --version` / `-v` | Show installed version |
 
 ---
 
-## Slash Commands
+## Recommended Models by Hardware
+
+Pick a model that supports Ollama native tool calling and fits comfortably in RAM / VRAM:
+
+| Your System RAM / VRAM | Suggested Command | Notes |
+|---|---|---|
+| **8 GB RAM** | `ollama pull qwen2.5:7b` | Great balance of speed & tool calling (default) |
+| **16 GB RAM** | `ollama pull qwen2.5-coder:14b` | Strong coding & multi-file reasoning |
+| **32+ GB RAM / High VRAM** | `ollama pull qwen2.5-coder:32b` | Top-tier local engineering performance |
+
+> **Auto-fallback:** If you choose a model without native tool calling, Rabbuni CLI automatically switches that model to chat-only mode instead of crashing.
+
+---
+
+## Slash Commands (Inside Chat)
 
 | Command | Description |
 |---|---|
 | `/help` | Show commands & keyboard shortcuts table |
-| `/models` | List installed Ollama models (live API + local disk scan) |
-| `/model <name>` | Switch the active Ollama model |
-| `/start` | Start the local Ollama server in the background |
-| `/tools` | View all tools & current approval rules |
+| `/models` | List installed Ollama models (live API + disk scan) |
+| `/model <name>` | Switch active Ollama model (persisted as default) |
+| `/start` | Launch local `ollama serve` in the background |
+| `/tools` | Show all 8 tools and approval state |
 | `/mode <ask\|auto>` | Toggle approval prompts vs auto-approve |
 | `/theme <name>` | Switch color theme (`ocean`, `emerald`, `amber`, `rose`) |
-| `/memory` | View, add (`/memory add <text>`), or clear (`MEMORY.md`) |
+| `/memory [add <text>\|clear]` | View, append, or clear personal `~/.rabbuni/MEMORY.md` |
 | `/save [name]` | Save the current conversation session |
-| `/load <name>` | Load a saved session |
+| `/load <name>` | Resume a saved session |
 | `/sessions` | List saved sessions |
+| `/export [file.md]` | Export conversation to a formatted Markdown file |
+| `/undo` | Remove the last user turn and reply |
+| `/retry` | Re-run your last prompt (great after switching models) |
+| `/diff` | Show `git status` and `git diff --stat` |
+| `/setup` | Re-run the interactive setup wizard anytime |
 | `/status` | Show model, context estimate, speed, and system info |
 | `/copy` | Copy the last assistant response to clipboard |
-| `/clear` | Reset conversation history |
-| `/exit` | Quit Rabbuni CLI |
+| `/clear` | Clear conversation messages |
+| `/exit` | Quit Rabbuni CLI (also `Ctrl+D` or `quit`) |
+
+**Shortcuts:** `Esc + Enter` inserts a newline · `Tab` autocompletes `/commands` and `@files`.
+
+---
+
+## How to Customize Everything
+
+All personal data lives under `~/.rabbuni/` (override with the `RABBUNI_HOME` environment variable):
+
+| File | Purpose |
+|---|---|
+| `~/.rabbuni/config.json` | Name, model, Ollama URL, `num_ctx`, `temperature`, `max_steps`, theme, mode, custom `system_prompt` |
+| `~/.rabbuni/MEMORY.md` | Durable facts/preferences injected into every prompt |
+| `~/.rabbuni/history` | Persistent terminal input history |
+| `~/.rabbuni/sessions/*.json` | Saved conversations |
+
+To use a **remote Ollama server** (e.g., a GPU desktop on your network):
+```bash
+rabbuni config set ollama_url http://YOUR-GPU-PC-IP:11434
+```
+
+---
+
+## Troubleshooting & FAQ
+
+| Issue | Solution |
+|---|---|
+| `'rabbuni' is not recognized` | Close and reopen CMD/PowerShell, or run `python -m rabbuni_cli`. Ensure Python's `Scripts/` directory is on your `PATH`. |
+| `Ollama server is offline` | Type `/start` inside `rabbuni`, or run `ollama serve` in another terminal window. |
+| `No Ollama models found` | Pull a model with `ollama pull qwen2.5:7b` and verify via `rabbuni models`. |
+| Slow responses or cut-off memory | Try a smaller model or adjust context size: `rabbuni config set num_ctx 8192`. |
+| How do I update to the latest version? | Inside the cloned folder run `git pull` (editable install updates automatically!). |
+| How do I uninstall? | Run `pip uninstall rabbuni-cli` and optionally delete `~/.rabbuni/`. |
 
 ---
 
@@ -133,20 +204,25 @@ You can switch the Ollama model, colors, approval mode, context size, or persona
 
 ```text
 rabbuni-cli/
+├── .github/workflows/ci.yml   # Automated tests (Ubuntu & Windows, Python 3.10–3.12)
 ├── assets/
-│   ├── icon.png             # Brand icon (1024x1024 PNG)
-│   └── icon.ico             # Windows multi-size icon (16–256px)
+│   ├── icon.png               # High-res brand icon (1024×1024 PNG)
+│   └── icon.ico               # Multi-size Windows icon (16–256px)
 ├── src/rabbuni_cli/
-│   ├── config.py            # Config persistence & 4 color themes
-│   ├── ollama_client.py     # Resilient httpx streaming client + disk fallback
-│   ├── tools.py             # 8 safe local tools + diff preview
-│   ├── memory.py            # MEMORY.md & session save/load
-│   ├── agent.py             # Streaming tool-calling agent loop + @file mentions
-│   ├── ui.py                # Rich terminal UI (banner, Markdown, code, tables, diffs)
-│   └── cli.py               # Entry point, prompt_toolkit REPL, slash commands
-├── tests/                   # pytest unit & mocked integration tests
-├── pyproject.toml
+│   ├── config.py              # Config, dynamic user prompt & 4 color themes
+│   ├── ollama_client.py       # Resilient httpx client + disk scan + /start launcher
+│   ├── tools.py               # 8 safe local tools + diff preview
+│   ├── memory.py              # MEMORY.md & session persistence
+│   ├── agent.py               # Tool-calling loop, streaming, @file, /undo, /export
+│   ├── ui.py                  # Rich banner, Markdown, code blocks, tables & diffs
+│   └── cli.py                 # Entry point, setup wizard, REPL & slash commands
+├── tests/                     # pytest unit & mocked integration tests
+├── install.ps1                # Windows one-command installer (+ shortcut option)
+├── install.sh                 # macOS / Linux one-command installer
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── LICENSE
+├── pyproject.toml
 └── README.md
 ```
 
@@ -154,17 +230,12 @@ rabbuni-cli/
 
 ## Running Tests
 
-```powershell
-pytest
+```bash
+pip install -e ".[dev]"
+pytest -v
 ```
 
-## Storage Locations
-
-All personal config, history, sessions, and memory live safely under `~/.rabbuni/` (override with `RABBUNI_HOME` env var):
-- `~/.rabbuni/config.json`
-- `~/.rabbuni/MEMORY.md`
-- `~/.rabbuni/history`
-- `~/.rabbuni/sessions/*.json`
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
