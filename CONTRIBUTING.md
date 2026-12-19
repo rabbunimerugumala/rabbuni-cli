@@ -18,8 +18,9 @@ pytest -v
 
 ## Code Guidelines
 
-- Keep modules focused and readable (`config.py`, `ollama_client.py`, `tools.py`, `memory.py`, `agent.py`, `ui.py`, `cli.py`).
-- Add unit tests under `tests/` for new tools, config options, or slash commands.
+- Keep modules focused and readable (`config.py`, `ollama_client.py`, `api_client.py`, `tools.py`, `memory.py`, `agent.py`, `ui.py`, `cli.py`).
+- Add unit tests under `tests/` for new tools, providers, config options, or slash commands.
+- Never log, commit, or print unmasked API keys in tests, output, or docs.
 - Make sure both **Windows** (PowerShell/CMD) and **POSIX** (macOS/Linux) work cleanly.
 - Avoid introducing heavy dependencies when Python stdlib or existing deps (`httpx`, `rich`, `prompt-toolkit`, `pydantic`) suffice.
 - Test `rabbuni doctor` and `pytest -v` before opening a pull request.

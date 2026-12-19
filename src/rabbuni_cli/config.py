@@ -124,11 +124,43 @@ def detect_default_user_name() -> str:
     return "Developer"
 
 
+PROVIDER_PRESETS: Dict[str, Dict[str, str]] = {
+    "ollama": {
+        "label": "Local Ollama (offline, free)",
+        "base_url": "http://localhost:11434",
+        "env_var": "",
+        "default_model": "qwen2.5:7b",
+    },
+    "google": {
+        "label": "Google AI Studio (API key)",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "env_var": "GEMINI_API_KEY",
+        "default_model": "gemini-2.5-flash",
+    },
+    "openai_compat": {
+        "label": "Custom OpenAI-compatible API (Groq, OpenRouter, LM Studio, etc.)",
+        "base_url": "",
+        "env_var": "OPENAI_API_KEY",
+        "default_model": "gpt-4o-mini",
+    },
+}
+
+
+def mask_secret(secret: str) -> str:
+    """Mask an API key for safe terminal display."""
+    cleaned = secret.strip()
+    if not cleaned:
+        return "(not set)"
+    if len(cleaned) <= 8:
+        return "••••"
+    return f"{cleaned[:4]}••••{cleaned[-4:]}"
+
+
 def build_system_prompt(user_name: str) -> str:
     """Generate the default system prompt tailored to the current user."""
     name = (user_name or "Developer").strip()
-    return f"""You are Rabbuni CLI, a fast, local, terminal-first engineering assistant configured for {name}.
-You run locally via Ollama right inside the user's terminal.
+    return f"""You are Rabbuni CLI, a fast, terminal-first engineering assistant configured for {name}.
+You run directly inside the user's terminal and can connect to local Ollama or a configured API endpoint.
 
 Guidelines:
 - Give clear, accurate, direct answers formatted cleanly in Markdown.
@@ -149,7 +181,10 @@ DEFAULT_SYSTEM_PROMPT = build_system_prompt("Developer")
 class Config:
     """User configuration persisted to ~/.rabbuni/config.json."""
 
+    provider: str = "ollama"  # "ollama", "google", or "openai_compat"
     ollama_url: str = "http://localhost:11434"
+    api_base_url: str = ""
+    api_key: str = ""
     model: str = "qwen2.5:7b"
     temperature: float = 0.2
     num_ctx: int = 16384
@@ -161,6 +196,39 @@ class Config:
     system_prompt: str = ""
     timeout_seconds: float = 180.0
     extra_options: Dict[str, object] = field(default_factory=dict)
+
+    def is_remote_api(self) -> bool:
+        return self.provider in ("google", "openai_compat")
+
+    def effective_api_url(self) -> str:
+        if self.api_base_url.strip():
+            return self.api_base_url.strip().rstrip("/")
+        preset = PROVIDER_PRESETS.get(self.provider, {})
+        return preset.get("base_url", "").rstrip("/")
+
+    def effective_api_key(self) -> str:
+        env_generic = os.environ.get("RABBUNI_API_KEY", "").strip()
+        if env_generic:
+            return env_generic
+        env_name = PROVIDER_PRESETS.get(self.provider, {}).get("env_var", "")
+        if env_name:
+            env_val = os.environ.get(env_name, "").strip()
+            if env_val:
+                return env_val
+        return self.api_key.strip()
+
+    def api_key_source(self) -> str:
+        if os.environ.get("RABBUNI_API_KEY", "").strip():
+            return "env: RABBUNI_API_KEY"
+        env_name = PROVIDER_PRESETS.get(self.provider, {}).get("env_var", "")
+        if env_name and os.environ.get(env_name, "").strip():
+            return f"env: {env_name}"
+        if self.api_key.strip():
+            return "config.json"
+        return "not set"
+
+    def masked_api_key(self) -> str:
+        return mask_secret(self.effective_api_key())
 
     def effective_system_prompt(self) -> str:
         return self.system_prompt.strip() or build_system_prompt(self.owner_name)
@@ -191,4 +259,6 @@ class Config:
             filtered["theme"] = "ocean"
         if filtered.get("mode") not in ("ask", "auto"):
             filtered["mode"] = "ask"
+        if filtered.get("provider") not in PROVIDER_PRESETS:
+            filtered["provider"] = "ollama"
         return cls(**filtered)

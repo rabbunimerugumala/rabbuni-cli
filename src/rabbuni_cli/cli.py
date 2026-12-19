@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import platform
 import subprocess
@@ -20,12 +21,15 @@ from prompt_toolkit.styles import Style as PTStyle
 
 from . import __app_name__, __owner__, __version__
 from .agent import RabbuniAgent, estimate_tokens
+from .api_client import OpenAICompatClient
 from .config import (
+    PROVIDER_PRESETS,
     THEMES,
     Config,
     get_config_path,
     get_history_path,
     get_memory_path,
+    mask_secret,
 )
 from .memory import (
     append_memory,
@@ -40,8 +44,10 @@ from .ui import TerminalUI, copy_to_clipboard
 
 SLASH_COMMANDS = {
     "/help": "Show commands & shortcuts table",
-    "/models": "List installed Ollama models",
+    "/models": "List available models (Ollama or active API)",
     "/model": "Switch active model: /model <name>",
+    "/provider": "Switch backend: ollama | google | openai_compat",
+    "/key": "Set/view/clear API key securely (hidden input)",
     "/start": "Start local Ollama server",
     "/tools": "Show available agent tools",
     "/mode": "Switch approval mode: /mode <ask|auto>",
@@ -132,8 +138,22 @@ def _build_pt_style(config: Config) -> PTStyle:
     )
 
 
-def _select_best_model(config: Config, client: OllamaClient) -> None:
+def _build_client(config: Config) -> OllamaClient | OpenAICompatClient:
+    """Create the right backend client for the active provider."""
+    if config.is_remote_api():
+        return OpenAICompatClient(
+            base_url=config.effective_api_url(),
+            api_key=config.effective_api_key(),
+            timeout=config.timeout_seconds,
+            provider_name=config.provider,
+        )
+    return OllamaClient(base_url=config.ollama_url, timeout=config.timeout_seconds)
+
+
+def _select_best_model(config: Config, client: OllamaClient | OpenAICompatClient) -> None:
     """Auto-select an actually installed Ollama model if the default isn't present."""
+    if config.is_remote_api():
+        return
     models = client.list_models(include_disk_fallback=True)
     if not models:
         return
@@ -143,7 +163,7 @@ def _select_best_model(config: Config, client: OllamaClient) -> None:
         config.save()
 
 
-def _run_doctor(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
+def _run_doctor(config: Config, client: OllamaClient | OpenAICompatClient, ui: TerminalUI) -> int:
     ollama_bin = find_ollama_binary()
     online = client.is_running()
     version = client.get_version() if online else None
@@ -156,20 +176,40 @@ def _run_doctor(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
     warn = lambda msg: f"[{t.warning}]○ {msg}[/]"
     bad = lambda msg: f"[{t.error}]✗ {msg}[/]"
 
+    if config.is_remote_api():
+        key_state = (
+            ok(f"{config.masked_api_key()} ({config.api_key_source()})")
+            if config.effective_api_key()
+            else warn("not set — run `/key` or `rabbuni setup`")
+        )
+        backend_row = (
+            "API endpoint",
+            ok(config.effective_api_url()) if config.effective_api_url() else bad("not configured"),
+        )
+        key_row = ("API key", key_state)
+    else:
+        backend_row = (
+            "Ollama server",
+            ok(f"online ({config.ollama_url}, v{version or '?'})")
+            if online
+            else warn("offline — start with `ollama serve` or `/start`"),
+        )
+        key_row = ("API key", f"[{t.muted}]not needed (local Ollama)[/]")
+
     rows = [
         ("App", f"{__app_name__} v{__version__} ({__owner__})"),
+        ("User", config.owner_name),
+        ("Provider", f"[bold {t.primary}]{config.provider}[/]"),
         ("OS / Arch", f"{platform.system()} {platform.release()} ({platform.machine()})"),
         ("Python", ok(sys.version.split()[0])),
-        ("Ollama binary", ok(ollama_bin) if ollama_bin else bad("not found on PATH")),
+        ("Ollama binary", ok(ollama_bin) if ollama_bin else warn("not installed (optional for API mode)")),
+        backend_row,
+        key_row,
         (
-            "Ollama server",
-            ok(f"online ({client.base_url}, v{version or '?'})")
-            if online
-            else warn(f"offline — start with `ollama serve` or `/start`"),
-        ),
-        (
-            "Installed models",
-            ok(", ".join(m.name for m in models)) if models else warn("none found"),
+            "Available models",
+            ok(", ".join(m.name for m in models[:8]) + (" ..." if len(models) > 8 else ""))
+            if models
+            else warn("none listed"),
         ),
         ("Active model", f"[bold {t.secondary}]{config.model}[/] (ctx {config.num_ctx:,})"),
         ("Config file", str(get_config_path())),
@@ -183,11 +223,24 @@ def _run_doctor(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
         ("Working directory", str(Path.cwd())),
     ]
     ui.print_status_table(rows, title="Rabbuni CLI Diagnostics")
-    return 0 if ollama_bin else 1
+    return 0 if (config.is_remote_api() or ollama_bin) else 1
 
 
-def _run_setup_wizard(config: Config, client: OllamaClient, ui: TerminalUI) -> int:
-    """Interactive onboarding wizard so any user can personalize Rabbuni CLI quickly."""
+def _prompt_secret(label: str) -> str:
+    """Read an API key without echoing it to the terminal."""
+    try:
+        return getpass.getpass(f"  {label}: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def _run_setup_wizard(
+    config: Config,
+    client: OllamaClient | OpenAICompatClient,
+    ui: TerminalUI,
+    agent: Optional[RabbuniAgent] = None,
+) -> int:
+    """Interactive onboarding wizard for local Ollama OR third-party API providers."""
     t = ui.theme
     ui.console.print()
     ui.console.print(f"[bold {t.primary}]Rabbuni CLI Interactive Setup[/]")
@@ -201,21 +254,51 @@ def _run_setup_wizard(config: Config, client: OllamaClient, ui: TerminalUI) -> i
             return default
 
     config.owner_name = ask("Your name", config.owner_name)
-    config.ollama_url = ask("Ollama server URL", config.ollama_url)
-    client.base_url = config.ollama_url.rstrip("/")
 
-    models = client.list_models(include_disk_fallback=True)
+    ui.console.print(f"\n  [{t.secondary}]Choose AI backend provider:[/]")
+    provider_keys = list(PROVIDER_PRESETS.keys())
+    for idx, key in enumerate(provider_keys, start=1):
+        label = PROVIDER_PRESETS[key]["label"]
+        marker = " *" if key == config.provider else ""
+        ui.console.print(f"    [{t.primary}]{idx}[/]. {key} — {label}{marker}")
+    prov_choice = ask("Provider (number or name)", config.provider).lower()
+    if prov_choice.isdigit() and 1 <= int(prov_choice) <= len(provider_keys):
+        config.provider = provider_keys[int(prov_choice) - 1]
+    elif prov_choice in PROVIDER_PRESETS:
+        config.provider = prov_choice
+
+    preset = PROVIDER_PRESETS[config.provider]
+    if config.is_remote_api():
+        default_url = config.api_base_url or preset["base_url"]
+        config.api_base_url = ask("API base URL", default_url).rstrip("/")
+        env_hint = preset.get("env_var", "")
+        ui.console.print(
+            f"  [{t.muted}]Tip: leave blank to keep existing key or use env var "
+            f"RABBUNI_API_KEY / {env_hint or 'custom env'}.[/]"
+        )
+        new_key = _prompt_secret(f"API key (hidden input, current: {config.masked_api_key()})")
+        if new_key:
+            config.api_key = new_key
+        default_model = config.model if config.model != "qwen2.5:7b" else preset["default_model"]
+    else:
+        config.ollama_url = ask("Ollama server URL", config.ollama_url)
+        default_model = config.model
+
+    active_client = _build_client(config)
+    models = active_client.list_models(include_disk_fallback=not config.is_remote_api())
     if models:
-        ui.console.print(f"\n  [{t.secondary}]Detected local models:[/]")
-        for idx, m in enumerate(models, start=1):
-            ui.console.print(f"    [{t.primary}]{idx}[/]. {m.name} [{t.muted}]({m.size_human})[/]")
-        choice = ask("Default model (number or name)", config.model)
-        if choice.isdigit() and 1 <= int(choice) <= len(models):
-            config.model = models[int(choice) - 1].name
+        shown = models[:12]
+        ui.console.print(f"\n  [{t.secondary}]Detected models:[/]")
+        for idx, m in enumerate(shown, start=1):
+            extra = f" ({m.size_human})" if m.size_bytes else ""
+            ui.console.print(f"    [{t.primary}]{idx}[/]. {m.name}[{t.muted}]{extra}[/]")
+        choice = ask("Default model (number or name)", default_model)
+        if choice.isdigit() and 1 <= int(choice) <= len(shown):
+            config.model = shown[int(choice) - 1].name
         else:
             config.model = choice
     else:
-        config.model = ask("Default Ollama model", config.model)
+        config.model = ask("Default model name", default_model)
 
     theme_choice = ask(f"Color theme ({', '.join(THEMES)})", config.theme).lower()
     if theme_choice in THEMES:
@@ -225,13 +308,20 @@ def _run_setup_wizard(config: Config, client: OllamaClient, ui: TerminalUI) -> i
     if mode_choice in ("ask", "auto"):
         config.mode = mode_choice
 
-    ctx_choice = ask("Context window (num_ctx)", str(config.num_ctx))
-    if ctx_choice.isdigit() and int(ctx_choice) >= 1024:
-        config.num_ctx = int(ctx_choice)
+    if not config.is_remote_api():
+        ctx_choice = ask("Context window (num_ctx)", str(config.num_ctx))
+        if ctx_choice.isdigit() and int(ctx_choice) >= 1024:
+            config.num_ctx = int(ctx_choice)
 
     saved = config.save()
+    if agent is not None:
+        agent.client = active_client
     ui.console.print()
     ui.print_success(f"Saved your profile to [bold]{saved}[/bold]!")
+    ui.print_info(
+        f"Active backend: [bold]{config.provider}[/bold] · model: [bold]{config.model}[/bold] · "
+        f"key: [bold]{config.masked_api_key()}[/bold]"
+    )
     ui.print_info("Run [bold]rabbuni doctor[/bold] to verify or [bold]rabbuni[/bold] to launch.\n")
     return 0
 
@@ -281,7 +371,7 @@ def _handle_slash_command(
         return True
 
     if cmd == "/models":
-        models = client.list_models(include_disk_fallback=True)
+        models = agent.client.list_models(include_disk_fallback=not config.is_remote_api())
         ui.print_models_table(models, config.model)
         return True
 
@@ -294,15 +384,74 @@ def _handle_slash_command(
         ui.print_success(f"Switched model to [bold]{arg}[/bold] (saved to config).")
         return True
 
+    if cmd == "/provider":
+        if not arg:
+            ui.print_info(
+                f"Active provider: [bold]{config.provider}[/bold] · "
+                f"Options: {', '.join(PROVIDER_PRESETS)}"
+            )
+            return True
+        target = arg.lower()
+        if target not in PROVIDER_PRESETS:
+            ui.print_warning(
+                f"Unknown provider '{arg}'. Choose: {', '.join(PROVIDER_PRESETS)}"
+            )
+            return True
+        config.provider = target
+        preset = PROVIDER_PRESETS[target]
+        if target == "google":
+            config.api_base_url = config.api_base_url or preset["base_url"]
+        if target != "ollama" and config.model == "qwen2.5:7b":
+            config.model = preset["default_model"]
+        config.save()
+        agent.client = _build_client(config)
+        ui.print_success(
+            f"Switched provider to [bold]{target}[/bold] (model: [bold]{config.model}[/bold])."
+        )
+        if config.is_remote_api() and not config.effective_api_key():
+            ui.print_warning("No API key found yet. Run [bold]/key[/bold] to enter it securely.")
+        return True
+
+    if cmd == "/key":
+        if arg.lower() == "clear":
+            config.api_key = ""
+            config.save()
+            agent.client = _build_client(config)
+            ui.print_success("Cleared saved API key from config.json.")
+            return True
+        if arg:
+            config.api_key = arg
+            config.save()
+            agent.client = _build_client(config)
+            ui.print_success(f"API key updated ({mask_secret(arg)}).")
+            return True
+        ui.print_info(
+            f"Current key for [bold]{config.provider}[/bold]: "
+            f"[bold]{config.masked_api_key()}[/bold] ({config.api_key_source()})"
+        )
+        new_key = _prompt_secret("Enter new API key (hidden, leave blank to keep)")
+        if new_key:
+            config.api_key = new_key
+            config.save()
+            agent.client = _build_client(config)
+            ui.print_success(f"Saved API key ({mask_secret(new_key)}) to config.json.")
+        return True
+
     if cmd == "/start":
-        if client.is_running():
+        if config.is_remote_api():
+            ui.print_info(
+                f"Currently using remote API provider [bold]{config.provider}[/bold]. "
+                "Switch to local Ollama with [bold]/provider ollama[/bold]."
+            )
+            return True
+        if agent.client.is_running():
             ui.print_success(f"Ollama is already running at {config.ollama_url}.")
             return True
         ui.print_info("Starting local Ollama server (`ollama serve`)…")
-        if client.start_server():
-            ver = client.get_version() or ""
+        if agent.client.start_server():
+            ver = agent.client.get_version() or ""
             ui.print_success(f"Ollama is now online {f'(v{ver})' if ver else ''}!")
-            _select_best_model(config, client)
+            _select_best_model(config, agent.client)
         else:
             ui.print_warning(
                 "Could not start Ollama automatically. Open another terminal and run: [bold]ollama serve[/bold]"
@@ -408,17 +557,20 @@ def _handle_slash_command(
         return True
 
     if cmd == "/setup":
-        _run_setup_wizard(config, client, ui)
+        _run_setup_wizard(config, agent.client, ui, agent=agent)
         return True
 
     if cmd == "/status":
         est = estimate_tokens(agent.messages)
-        online = client.is_running()
+        online = agent.client.is_running()
         t = ui.theme
+        endpoint = config.effective_api_url() if config.is_remote_api() else config.ollama_url
         rows = [
+            ("Provider", f"[bold {t.primary}]{config.provider}[/]"),
             ("Model", f"[bold {t.secondary}]{config.model}[/]"),
-            ("Ollama", f"[{t.success}]online[/]" if online else f"[{t.warning}]offline[/]"),
-            ("URL", config.ollama_url),
+            ("Status", f"[{t.success}]ready[/]" if online else f"[{t.warning}]offline / key missing[/]"),
+            ("URL", endpoint or "—"),
+            ("API key", f"{config.masked_api_key()} ({config.api_key_source()})" if config.is_remote_api() else "not needed"),
             ("Mode / Theme", f"{config.mode} / {config.theme}"),
             ("Turns / Tools", f"{agent.stats.turns} turns · {agent.stats.tool_calls} tool calls"),
             ("Context (est.)", f"~{est:,} / {config.num_ctx:,} tokens"),
@@ -449,9 +601,9 @@ def _run_repl(
     *,
     live_stream: bool = True,
 ) -> int:
-    online = client.is_running()
-    version = client.get_version() if online else None
-    models = client.list_models(include_disk_fallback=True)
+    online = agent.client.is_running()
+    version = agent.client.get_version() if online else None
+    models = agent.client.list_models(include_disk_fallback=not config.is_remote_api())
     ui.print_banner(
         ollama_online=online,
         ollama_version=version,
@@ -478,7 +630,7 @@ def _run_repl(
         cwd_name = Path.cwd().name or str(Path.cwd())
         mode_cls = "toolbar-warn" if config.mode == "auto" else "toolbar-ok"
         return HTML(
-            f" <toolbar-accent> {config.model} </toolbar-accent>"
+            f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
             f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
             f" │ {agent.stats.turns}t"
             f" │ ~{est}/{config.num_ctx} ctx"
@@ -530,7 +682,8 @@ def _build_main_parser() -> argparse.ArgumentParser:
         description="Rabbuni CLI — Personal terminal-first AI agent powered by local Ollama.",
     )
     parser.add_argument("prompt", nargs="*", help="Optional one-shot prompt to run and exit.")
-    parser.add_argument("-m", "--model", help="Override Ollama model for this session.")
+    parser.add_argument("--provider", choices=list(PROVIDER_PRESETS.keys()), help="Override backend provider.")
+    parser.add_argument("-m", "--model", help="Override model for this session.")
     parser.add_argument("--ctx", type=int, help="Override context window size (num_ctx).")
     parser.add_argument("--theme", choices=list(THEMES.keys()), help="Override UI color theme.")
     parser.add_argument("--auto", action="store_true", help="Auto-approve file edits and shell commands.")
@@ -542,8 +695,11 @@ def _build_main_parser() -> argparse.ArgumentParser:
 def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -> int:
     if not args or args[0] == "show":
         rows = [
+            ("provider", config.provider),
             ("model", config.model),
             ("ollama_url", config.ollama_url),
+            ("api_base_url", config.effective_api_url() or "—"),
+            ("api_key", f"{config.masked_api_key()} ({config.api_key_source()})"),
             ("num_ctx", str(config.num_ctx)),
             ("temperature", str(config.temperature)),
             ("max_steps", str(config.max_steps)),
@@ -557,8 +713,14 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
         return 0
     if args[0] == "set" and len(args) >= 3:
         key, val = args[1], args[2]
-        if key == "model":
+        if key == "provider" and val in PROVIDER_PRESETS:
+            config.provider = val
+        elif key == "model":
             config.model = val
+        elif key == "api_base_url":
+            config.api_base_url = val.rstrip("/")
+        elif key == "api_key":
+            config.api_key = "" if val.lower() == "clear" else val
         elif key == "theme" and val in THEMES:
             config.theme = val
         elif key == "mode" and val in ("ask", "auto"):
@@ -577,7 +739,8 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             ui.print_warning(f"Unknown or invalid setting: {key}={val}")
             return 1
         config.save()
-        ui.print_success(f"Set [bold]{key}[/bold] = [bold]{val}[/bold].")
+        shown_val = mask_secret(val) if key == "api_key" and val.lower() != "clear" else val
+        ui.print_success(f"Set [bold]{key}[/bold] = [bold]{shown_val}[/bold].")
         return 0
     ui.print_info("Usage: rabbuni config show | rabbuni config set <key> <value>")
     return 1
@@ -588,7 +751,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     raw_args = list(sys.argv[1:] if argv is None else argv)
 
     config = Config.load()
-    client = OllamaClient(base_url=config.ollama_url, timeout=config.timeout_seconds)
+    client = _build_client(config)
     ui = TerminalUI(config)
 
     # Subcommand dispatch without breaking `rabbuni "freeform prompt"`
@@ -598,7 +761,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         raise SystemExit(_run_setup_wizard(config, client, ui))
     if raw_args and raw_args[0] == "models":
         _select_best_model(config, client)
-        ui.print_models_table(client.list_models(include_disk_fallback=True), config.model)
+        ui.print_models_table(client.list_models(include_disk_fallback=not config.is_remote_api()), config.model)
         raise SystemExit(0)
     if raw_args and raw_args[0] == "config":
         raise SystemExit(_handle_config_subcommand(raw_args[1:], config, ui))
@@ -606,6 +769,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser = _build_main_parser()
     parsed = parser.parse_args(raw_args)
 
+    if parsed.provider:
+        config.provider = parsed.provider
+        client = _build_client(config)
     if parsed.model:
         config.model = parsed.model
     else:

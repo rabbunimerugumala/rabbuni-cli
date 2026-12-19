@@ -108,7 +108,15 @@ class TerminalUI:
         meta.add_column(style=f"bold {t.muted}", no_wrap=True)
         meta.add_column()
         meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
-        meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
+        if self.config.is_remote_api():
+            key_badge = (
+                f"[{t.success}]● key ready[/]"
+                if ollama_online
+                else f"[{t.warning}]○ key missing (/key)[/]"
+            )
+            meta.add_row("Provider", Text.from_markup(f"{key_badge}  [dim]{self.config.provider} API[/dim]"))
+        else:
+            meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
         meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme: {t.name}  ·  memory: {mem_label}[/dim]"))
         meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
 
@@ -135,10 +143,16 @@ class TerminalUI:
         self.console.print()
         self.console.print(panel)
         if not ollama_online:
-            self.print_warning(
-                "Ollama server is not running right now. Type [bold]/start[/bold] to launch it "
-                "or run [bold]ollama serve[/bold] in another terminal."
-            )
+            if self.config.is_remote_api():
+                self.print_warning(
+                    f"API key is missing for [bold]{self.config.provider}[/bold]. "
+                    "Type [bold]/key[/bold] to enter it securely or run [bold]rabbuni setup[/bold]."
+                )
+            else:
+                self.print_warning(
+                    "Ollama server is not running right now. Type [bold]/start[/bold] to launch it "
+                    "or run [bold]ollama serve[/bold] in another terminal."
+                )
         self.console.print()
 
     def render_markdown(self, content: str) -> Markdown:
@@ -271,8 +285,10 @@ class TerminalUI:
         table.add_column("Description", style="white")
         rows = [
             ("/help", "Show this commands & shortcuts table"),
-            ("/models", "List installed Ollama models (live API + local disk)"),
-            ("/model <name>", "Switch the active Ollama model"),
+            ("/models", "List available models (local Ollama or active API)"),
+            ("/model <name>", "Switch the active model"),
+            ("/provider [name]", "Switch backend: ollama | google | openai_compat"),
+            ("/key [clear]", "Set, view (masked), or clear your API key securely"),
             ("/start", "Start the local Ollama server if it is offline"),
             ("/tools", "Show all agent tools and approval rules"),
             ("/mode <ask|auto>", "Toggle confirmation prompts (ask or auto-approve)"),

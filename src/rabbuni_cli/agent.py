@@ -256,7 +256,10 @@ class RabbuniAgent:
                     args = dict(raw_args)
 
                 result_text = self._execute_tool_with_ui(tool_name, args)
-                self.messages.append({"role": "tool", "content": result_text})
+                tool_msg: Dict[str, Any] = {"role": "tool", "content": result_text}
+                if call.get("id"):
+                    tool_msg["tool_call_id"] = str(call["id"])
+                self.messages.append(tool_msg)
                 self.stats.tool_calls += 1
 
             # Brief separator before the next model step

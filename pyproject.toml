@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rabbuni-cli"
-version = "1.1.0"
-description = "A sleek, personal terminal-first local coding assistant powered by Ollama with rich Markdown, code, tables, live diffs, local tools, and persistent memory."
+version = "1.2.0"
+description = "A sleek, personal terminal-first coding assistant supporting local Ollama and optional API providers (Google AI Studio, OpenAI-compatible endpoints) with rich Markdown, code, tables, live diffs, local tools, and persistent memory."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
