@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,16 +22,6 @@ from . import __app_name__, __owner__, __version__
 from .config import Config, Theme
 from .ollama_client import ModelInfo
 
-# Crisp geometric Unicode emblem matching the Rabbuni CLI brand icon (>_ + R)
-LOGO_LINES = [
-    ("██████╗  ██╗", "█"),
-    ("██╔══██╗ ╚██╗", "▓"),
-    ("██████╔╝  ╚██╗", "▒"),
-    ("██╔══██╗  ██╔╝", "░"),
-    ("██║  ██║ ██╔╝ █████╗", " "),
-    ("╚═╝  ╚═╝ ╚═╝  ╚════╝", " "),
-]
-
 # Iconic Unicode block emblem mirroring assets/icon.png (> R _ + ✦)
 LOGO_MARK = [
     "              ✦  ",
@@ -40,6 +31,36 @@ LOGO_MARK = [
     "  ╔██╝██╔══██╗   ",
     " ██╔╝ ██║  ██║ ▄▄",
 ]
+
+# Witty rotating loading phrases shown while waiting for the first response token
+THINKING_PHRASES: List[str] = [
+    "Teaching electrons to think…",
+    "Bribing the CPU with extra cache…",
+    "Reading the docs you skipped…",
+    "Summoning clever code from RAM…",
+    "Untangling nested loops…",
+    "Negotiating with semicolons…",
+    "Consulting the rubber duck…",
+    "Pretending this is instant…",
+    "Polishing pixels & brackets…",
+    "Asking the coffee nicely…",
+    "Turning caffeine into syntax…",
+    "Shaking loose a brilliant idea…",
+    "Warming up the terminal hamsters…",
+    "Double-checking zero bugs (probably)…",
+    "Poking the model with a stick…",
+    "Sorting zeros from ones…",
+    "Whispering sweet prompts to silicon…",
+    "Loading wisdom… (no ads)",
+    "Cooking up clean code…",
+    "Herding stray parentheses…",
+]
+
+
+def pick_thinking_phrase(exclude: Optional[str] = None) -> str:
+    """Return a funny loading phrase, avoiding immediate repeats."""
+    pool = [p for p in THINKING_PHRASES if p != exclude] or THINKING_PHRASES
+    return random.choice(pool)
 
 
 def build_rich_theme(t: Theme) -> RichTheme:

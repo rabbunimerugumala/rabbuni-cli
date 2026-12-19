@@ -164,3 +164,14 @@ def test_agent_live_stream_prints_single_response_panel() -> None:
     assert answer == "Hello world!"
     assert rendered.count("✦ rabbuni") == 1
     assert rendered.count("Hello world!") == 1
+
+
+def test_thinking_phrases_are_unique_and_non_repeating() -> None:
+    from rabbuni_cli.ui import THINKING_PHRASES, pick_thinking_phrase
+
+    assert len(THINKING_PHRASES) >= 10
+    assert len(THINKING_PHRASES) == len(set(THINKING_PHRASES))
+    assert all(len(p) <= 44 for p in THINKING_PHRASES)
+    first = pick_thinking_phrase()
+    second = pick_thinking_phrase(exclude=first)
+    assert first != second

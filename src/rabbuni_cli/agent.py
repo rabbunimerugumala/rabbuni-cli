@@ -23,7 +23,7 @@ from .tools import (
     preview_tool_diff,
     summarize_result,
 )
-from .ui import TerminalUI
+from .ui import TerminalUI, pick_thinking_phrase
 
 FILE_MENTION_RE = re.compile(r"(?<![\w/\\])@([A-Za-z0-9_.\-/\\]+)")
 MAX_MENTION_BYTES = 32_000
@@ -318,9 +318,38 @@ class RabbuniAgent:
             return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
 
         t = self.ui.theme
-        spinner = Spinner("dots", text=Text(f" thinking ({self.config.model})…", style=t.muted), style=t.primary)
+        interval = 2.2
+
+        class _RotatingThinking:
+            def __init__(self, initial: str, *, italic: bool = False):
+                self.phrase = initial
+                self.italic = italic
+                self.last_swap = time.monotonic()
+                self.spinner = Spinner(
+                    "dots",
+                    text=Text(""),
+                    style=t.secondary if italic else t.primary,
+                )
+
+            def set_italic(self, italic: bool) -> None:
+                self.italic = italic
+                self.spinner.style = t.secondary if italic else t.primary
+
+            def __rich_console__(self, console, options):
+                now = time.monotonic()
+                if now - self.last_swap >= interval:
+                    self.phrase = pick_thinking_phrase(exclude=self.phrase)
+                    self.last_swap = now
+                suffix = "" if (console.width or 80) < 52 else f" ({model_name})"
+                text_style = f"italic {t.muted}" if self.italic else t.muted
+                self.spinner.text = Text(f" {self.phrase}{suffix}", style=text_style)
+                yield self.spinner
+
+        model_name = self.config.model
+        thinking_view = _RotatingThinking(pick_thinking_phrase())
+
         with Live(
-            spinner,
+            thinking_view,
             console=self.ui.console,
             refresh_per_second=12,
             transient=True,
@@ -329,9 +358,8 @@ class RabbuniAgent:
             for chunk in stream:
                 if chunk.thinking:
                     thinking_parts.append(chunk.thinking)
-                    live.update(
-                        Spinner("dots", text=Text(" reasoning…", style=f"italic {t.muted}"), style=t.secondary)
-                    )
+                    if not header_shown:
+                        thinking_view.set_italic(True)
                 if chunk.content:
                     content_parts.append(chunk.content)
                     header_shown = True
