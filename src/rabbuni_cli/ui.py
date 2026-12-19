@@ -373,27 +373,17 @@ class TerminalUI:
     def render_markdown(self, content: str) -> Markdown:
         return Markdown(content, code_theme=self.theme.code_theme, hyperlinks=True)
 
-    def render_response_panel(self, content: str, *, streaming: bool = False) -> Panel:
-        """Render an assistant answer inside a sleek dark-mode themed rounded card."""
+    def render_response_panel(self, content: str, *, streaming: bool = False) -> Group:
+        """Render an assistant answer in a clean, borderless full-width flow for easy copy-paste."""
         t = self.theme
-        status = f" [{t.muted}]· streaming…[/]" if streaming else ""
-        title = f"[bold {t.primary}]✦[/] [bold {t.secondary}]rabbuni[/]{status}"
-        subtitle = (
-            f"[{t.muted}]{self.config.model}[/]"
-            if self.is_mobile
-            else f"[{t.muted}]{self.config.provider}:{self.config.model}[/]"
-        )
-        pad = (0, 1) if self.is_compact else (1, 2)
-        return Panel(
-            self.render_markdown(content),
-            title=title,
-            title_align="left",
-            subtitle=subtitle,
-            subtitle_align="right",
-            border_style=t.primary if streaming else t.border,
-            box=box.ROUNDED,
-            padding=pad,
-        )
+        header = Text()
+        header.append("✦ ", style=f"bold {t.primary}")
+        header.append("rabbuni", style=f"bold {t.secondary}")
+        model_label = self.config.model if self.is_mobile else f"{self.config.provider}:{self.config.model}"
+        header.append(f"  {model_label}", style=t.muted)
+        if streaming:
+            header.append("  · streaming…", style=f"italic {t.primary}")
+        return Group(header, Text(""), self.render_markdown(content))
 
     def print_prompt_rule(self) -> None:
         """Draw a subtle themed divider above the dark-mode prompt without auto-wrapping."""
