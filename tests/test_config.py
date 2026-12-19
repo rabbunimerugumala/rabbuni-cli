@@ -84,3 +84,26 @@ def test_responsive_banner_and_tables() -> None:
             assert ui.is_compact is True
         else:
             assert ui.is_compact is False
+
+
+def test_toolbar_never_wraps_and_escapes_html() -> None:
+    from prompt_toolkit.formatted_text import to_plain_text
+
+    from rabbuni_cli.cli import _format_toolbar_html
+
+    for cols in (38, 60, 80, 120):
+        html_obj = _format_toolbar_html(
+            cols=cols,
+            provider="openai_compat",
+            model="qwen2.5-coder:14b-instruct-very-long",
+            mode="ask",
+            turns=3,
+            est_tokens=1200,
+            num_ctx=16384,
+            theme_name="ocean",
+            cwd_name="R&D <Projects> Very Long Folder Name",
+        )
+        plain = to_plain_text(html_obj)
+        assert "\n" not in plain
+        assert len(plain) <= cols
+        assert "ask" in plain

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import html as html_lib
 import os
 import platform
 import shutil
@@ -607,6 +608,56 @@ def _handle_slash_command(
     return True
 
 
+def _format_toolbar_html(
+    *,
+    cols: int,
+    provider: str,
+    model: str,
+    mode: str,
+    turns: int,
+    est_tokens: int,
+    num_ctx: int,
+    theme_name: str,
+    cwd_name: str,
+) -> HTML:
+    """Build a strictly single-line, XML-safe bottom toolbar so prompt_toolkit never wraps."""
+    max_len = max(16, cols - 2)
+    mode_cls = "toolbar-warn" if mode == "auto" else "toolbar-ok"
+
+    def _fit(s: str, limit: int) -> str:
+        return s if len(s) <= limit else s[: max(1, limit - 1)] + "…"
+
+    if cols < 52:
+        tail = f" │ {mode} │ {turns}t"
+        m = _fit(model, max(6, max_len - len(tail) - 2))
+        return HTML(
+            f" <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
+            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f" │ {turns}t"
+        )
+    if cols < 76:
+        tail = f" │ {mode} │ {turns}t │ {theme_name}"
+        head = _fit(f"{provider}:{model}", max(10, max_len - len(tail) - 3))
+        return HTML(
+            f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
+            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f" │ {turns}t"
+            f" │ {html_lib.escape(theme_name)}"
+        )
+
+    cwd_short = _fit(cwd_name, max(8, min(28, max_len // 3)))
+    tail = f" │ {mode} │ {turns}t │ ~{est_tokens}/{num_ctx} ctx │ theme:{theme_name} │ {cwd_short}"
+    head = _fit(f"{provider}:{model}", max(12, max_len - len(tail) - 3))
+    return HTML(
+        f" <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
+        f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+        f" │ {turns}t"
+        f" │ ~{est_tokens}/{num_ctx} ctx"
+        f" │ theme:{html_lib.escape(theme_name)}"
+        f" │ {html_lib.escape(cwd_short)}"
+    )
+
+
 def _run_repl(
     agent: RabbuniAgent,
     config: Config,
@@ -645,29 +696,17 @@ def _run_repl(
         cols = shutil.get_terminal_size((80, 24)).columns
         est = estimate_tokens(agent.messages)
         cwd_name = Path.cwd().name or str(Path.cwd())
-        mode_cls = "toolbar-warn" if config.mode == "auto" else "toolbar-ok"
-        if cols < 52:
-            return HTML(
-                f" <toolbar-accent>{config.model}</toolbar-accent>"
-                f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
-                f" │ {agent.stats.turns}t"
-            )
-        if cols < 76:
-            return HTML(
-                f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
-                f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
-                f" │ {agent.stats.turns}t"
-                f" │ {config.theme}"
-            )
-        text = (
-            f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
-            f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
-            f" │ {agent.stats.turns}t"
-            f" │ ~{est}/{config.num_ctx} ctx"
-            f" │ theme:{config.theme}"
-            f" │ {cwd_name}"
+        return _format_toolbar_html(
+            cols=cols,
+            provider=config.provider,
+            model=config.model,
+            mode=config.mode,
+            turns=agent.stats.turns,
+            est_tokens=est,
+            num_ctx=config.num_ctx,
+            theme_name=config.theme,
+            cwd_name=cwd_name,
         )
-        return HTML(text)
 
     need_rule = True
     while True:
@@ -680,6 +719,9 @@ def _run_repl(
             if cols < 52:
                 prompt_text = HTML("<prompt>r</prompt><prompt-sym>❯</prompt-sym> ")
                 placeholder = HTML("<placeholder>Ask anything or /help…</placeholder>")
+            elif cols < 76:
+                prompt_text = HTML("  <prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
+                placeholder = HTML("<placeholder>Ask anything, /help, or @file…</placeholder>")
             else:
                 prompt_text = HTML("  <prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
                 placeholder = HTML(
