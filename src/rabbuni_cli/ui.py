@@ -341,9 +341,9 @@ class TerminalUI:
             provider_line = f"{status_dot}{ver_suffix}  [dim]({count_word})[/dim]"
             provider_label = "Ollama"
 
-        # ── Mobile / narrow layout (< 58 cols): clean borderless-right card (resize-proof!) ──
+        # ── Mobile / narrow layout (< 58 cols): BIG > R _ ✦ logo + resize-proof rules ──
         if self.is_mobile:
-            rule_w = max(16, width - 1)
+            rule_w = max(18, width - 1)
             meta = self._build_banner_meta(
                 provider_label=provider_label,
                 provider_line=provider_line,
@@ -353,7 +353,12 @@ class TerminalUI:
                 pad_cols=1,
                 include_ctx=True,
             )
-            hint = Text(justify="center")
+            title_line1 = Text()
+            title_line1.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+            title_line1.append(f"  v{__version__}", style=f"bold {t.secondary}")
+            title_line2 = Text(f"for {self.config.owner_name}", style=t.muted)
+
+            hint = Text()
             hint.append("/help", style=f"bold {t.primary}")
             hint.append(" · ", style=t.muted)
             hint.append("@file", style=f"bold {t.primary}")
@@ -363,19 +368,17 @@ class TerminalUI:
             hint.append("/provider", style=f"bold {t.primary}")
             hint.append(" · ", style=t.muted)
             hint.append("/exit", style=f"bold {t.primary}")
-            title_mobile = Text(justify="center")
-            title_mobile.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
-            title_mobile.append(f"  v{__version__}\n", style=f"bold {t.secondary}")
-            title_mobile.append(f"for {self.config.owner_name}", style=t.muted)
 
             self.console.print()
             self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
-            self.console.print(Align.center(self.build_mini_logo()))
-            self.console.print(title_mobile)
+            self.console.print(Align.center(self.build_logo()))
+            self.console.print()
+            self.console.print(Align.center(title_line1))
+            self.console.print(Align.center(title_line2))
             self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
             self.console.print(meta)
             self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
-            self.console.print(hint)
+            self.console.print(Align.center(hint))
             self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
             if not ollama_online:
                 if self.config.is_remote_api():

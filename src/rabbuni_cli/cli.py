@@ -889,10 +889,30 @@ def _run_repl(
             cwd_name=cwd_name,
         )
 
+    def _redraw_banner() -> None:
+        if sys.stdout.isatty():
+            sys.stdout.write("\x1b[2J\x1b[H")
+            sys.stdout.flush()
+        online_now = agent.client.is_running()
+        version_now = agent.client.get_version() if online_now else None
+        models_now = agent.client.list_models(include_disk_fallback=not config.is_remote_api())
+        ui.print_banner(
+            ollama_online=online_now,
+            ollama_version=version_now,
+            model_count=len(models_now),
+            memory_loaded=bool(load_memory()),
+        )
+
+    last_cols = shutil.get_terminal_size((80, 24)).columns
     rule_visible = False
     while True:
         try:
             cols = shutil.get_terminal_size((80, 24)).columns
+            # Auto-refit the startup banner when maximizing/resizing before first message
+            if agent.stats.turns == 0 and abs(cols - last_cols) >= 8:
+                _redraw_banner()
+                last_cols = cols
+                rule_visible = False
             if not rule_visible:
                 ui.print_prompt_rule()
                 rule_visible = True
@@ -925,6 +945,11 @@ def _run_repl(
 
         cleaned = user_input.strip()
         if not cleaned:
+            new_cols = shutil.get_terminal_size((80, 24)).columns
+            if agent.stats.turns == 0 and abs(new_cols - last_cols) >= 8:
+                _redraw_banner()
+                last_cols = new_cols
+                rule_visible = False
             continue
         if cleaned.lower() in ("exit", "quit"):
             ui.print_info("Goodbye!")
