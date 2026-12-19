@@ -49,3 +49,36 @@ def test_dark_mode_themes_and_response_panel() -> None:
         assert "rabbuni" in rendered
         assert "qwen2.5:7b" in rendered
         assert "Hello" in rendered
+
+
+def test_responsive_banner_and_tables() -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rabbuni_cli.ollama_client import ModelInfo
+    from rabbuni_cli.tools import build_default_tools
+    from rabbuni_cli.ui import TerminalUI, build_rich_theme
+
+    cfg = Config(theme="ocean", model="qwen2.5:7b")
+    rt = build_rich_theme(cfg.get_theme())
+
+    for width in (40, 62, 96):
+        buf = StringIO()
+        ui = TerminalUI(cfg, console=Console(file=buf, width=width, theme=rt))
+        ui.print_banner(ollama_online=True, ollama_version="0.31.2", model_count=1, memory_loaded=True)
+        ui.print_help_table()
+        ui.print_models_table([ModelInfo(name="qwen2.5:7b", size_bytes=4_700_000_000, source="disk")], "qwen2.5:7b")
+        ui.print_tools_table(build_default_tools(), set())
+        ui.print_status_table([("Model", "qwen2.5:7b"), ("Theme", "ocean")])
+        output = buf.getvalue()
+        assert "RABBUNI CLI" in output
+        assert "qwen2.5:7b" in output
+        if width < 52:
+            assert ui.is_mobile is True
+            assert "R >_ ✦" in output
+        elif width < 76:
+            assert ui.is_mobile is False
+            assert ui.is_compact is True
+        else:
+            assert ui.is_compact is False

@@ -6,6 +6,7 @@ import argparse
 import getpass
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -639,9 +640,23 @@ def _run_repl(
     )
 
     def bottom_toolbar() -> HTML:
+        cols = shutil.get_terminal_size((80, 24)).columns
         est = estimate_tokens(agent.messages)
         cwd_name = Path.cwd().name or str(Path.cwd())
         mode_cls = "toolbar-warn" if config.mode == "auto" else "toolbar-ok"
+        if cols < 52:
+            return HTML(
+                f" <toolbar-accent>{config.model}</toolbar-accent>"
+                f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
+                f" │ {agent.stats.turns}t"
+            )
+        if cols < 76:
+            return HTML(
+                f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
+                f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
+                f" │ {agent.stats.turns}t"
+                f" │ {config.theme}"
+            )
         return HTML(
             f" <toolbar-accent> {config.provider}:{config.model} </toolbar-accent>"
             f" │ <{mode_cls}>{config.mode}</{mode_cls}>"
@@ -653,11 +668,16 @@ def _run_repl(
 
     while True:
         try:
+            cols = shutil.get_terminal_size((80, 24)).columns
             ui.print_prompt_rule()
-            prompt_text = HTML("  <prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
-            placeholder = HTML(
-                "<placeholder>Ask anything, type /help for commands, or @file to attach…</placeholder>"
-            )
+            if cols < 52:
+                prompt_text = HTML("<prompt>r</prompt><prompt-sym>❯</prompt-sym> ")
+                placeholder = HTML("<placeholder>Ask anything or /help…</placeholder>")
+            else:
+                prompt_text = HTML("  <prompt>rabbuni</prompt> <prompt-sym>❯</prompt-sym> ")
+                placeholder = HTML(
+                    "<placeholder>Ask anything, type /help for commands, or @file to attach…</placeholder>"
+                )
             user_input = session.prompt(
                 prompt_text,
                 style=_build_pt_style(config),

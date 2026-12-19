@@ -24,7 +24,7 @@ Created by **Rabbuni Merugumala** · Commands: `rabbuni` / `rcli`
 
 | Feature | What you get |
 |---|---|
-| **Rich Terminal UI** | Geometric logo banner, rounded panels, live streaming Markdown, syntax-highlighted code blocks, aligned tables, spinners, and bottom status toolbar. |
+| **Rich Responsive Terminal UI** | Adapts automatically to **mobile/Termux**, split-pane, and wide desktop screens — logo banner, live Markdown, code blocks, tables, and dark-mode prompt. |
 | **Multi-Backend Support** | **Local Ollama** (default, free & offline), **Google AI Studio** (API key), or **any OpenAI-compatible endpoint** (Groq, OpenRouter, LM Studio, vLLM, etc.). |
 | **Low-RAM Laptop Friendly** | No GPU required when using an API key — run the full CLI on any basic laptop! |
 | **Masked & Env-Var Keys** | API keys use hidden input (`/key`), are always masked in display (`AIza••••1234`), and support `RABBUNI_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`. |
@@ -227,6 +227,10 @@ Every response card (`✦ rabbuni`), prompt input line, divider rule, bottom sta
 
 - **Answer cards:** Borders highlight in the active theme accent while streaming and settle into a subtle dark border when finished.
 - **Prompt input:** Features a subtle top divider, soft eye-friendly typed text, muted placeholder hint, and a matching dark-mode autocomplete menu.
+- **Responsive at any screen width (mobile / Termux / split pane / desktop):**
+  - **Mobile (`< 52` cols):** Mini logo emblem (`╭─ R >_ ✦ ─╮`), stacked key/value banner, card-style `/help`, `/models`, `/tools`, `/sessions`, and `/status`, compact prompt (`r❯ `), and trimmed toolbar.
+  - **Split-pane (`52–75` cols):** Stacked full logo + metadata panel and slimmed table columns.
+  - **Desktop (`≥ 76` cols):** Side-by-side logo banner, spacious answer cards, and full multi-column tables.
 
 ---
 

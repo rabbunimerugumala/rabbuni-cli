@@ -115,6 +115,27 @@ class TerminalUI:
                 text.append(line, style=f"bold {colors[idx]}")
         return text
 
+    @property
+    def is_mobile(self) -> bool:
+        """True on narrow terminals (Termux, mobile SSH, narrow split panes)."""
+        return (self.console.width or 80) < 52
+
+    @property
+    def is_compact(self) -> bool:
+        """True on medium-narrow terminals where side-by-side panels wrap awkwardly."""
+        return (self.console.width or 80) < 76
+
+    def build_mini_logo(self) -> Text:
+        """Ultra-compact single-line emblem for mobile / Termux screens."""
+        t = self.theme
+        return Text.assemble(
+            ("╭─ ", t.border),
+            ("R", f"bold {t.primary}"),
+            (" >_ ", f"bold {t.success}"),
+            ("✦", f"bold {t.secondary}"),
+            (" ─╮", t.border),
+        )
+
     def print_banner(
         self,
         *,
@@ -124,10 +145,7 @@ class TerminalUI:
         memory_loaded: bool,
     ) -> None:
         t = self.theme
-        grid = Table.grid(padding=(0, 3))
-        grid.add_column(justify="left", no_wrap=True)
-        grid.add_column(justify="left")
-
+        width = self.console.width or 80
         status_dot = f"[{t.success}]● online[/]" if ollama_online else f"[{t.warning}]○ offline[/]"
         ver_suffix = f" [dim]v{ollama_version}[/dim]" if ollama_version else ""
         mem_label = f"[{t.success}]loaded[/]" if memory_loaded else f"[{t.muted}]empty[/]"
@@ -138,48 +156,132 @@ class TerminalUI:
         if cwd_str.startswith(home_str):
             cwd_str = "~" + cwd_str[len(home_str):]
 
-        info = Text()
-        info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
-        info.append(f"  v{__version__}", style=t.muted)
-        info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
-        info.append("─────────────────────────────────────────────\n", style=t.border)
-
-        meta = Table.grid(padding=(0, 2))
-        meta.add_column(style=f"bold {t.muted}", no_wrap=True)
-        meta.add_column()
-        meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
         if self.config.is_remote_api():
-            key_badge = (
-                f"[{t.success}]● key ready[/]"
+            provider_line = (
+                f"[{t.success}]● key ready[/] [dim]{self.config.provider}[/dim]"
                 if ollama_online
-                else f"[{t.warning}]○ key missing (/key)[/]"
+                else f"[{t.warning}]○ key missing[/] [dim]{self.config.provider}[/dim]"
             )
-            meta.add_row("Provider", Text.from_markup(f"{key_badge}  [dim]{self.config.provider} API[/dim]"))
+            provider_label = "Provider"
         else:
-            meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
-        meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme: {t.name}  ·  memory: {mem_label}[/dim]"))
-        meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
+            provider_line = f"{status_dot}{ver_suffix} [dim]({model_count})[/dim]"
+            provider_label = "Ollama"
 
-        hint = Text()
-        hint.append("\nTips: ", style=f"bold {t.muted}")
-        hint.append("/help", style=f"bold {t.primary}")
-        hint.append(" commands · ", style=t.muted)
-        hint.append("@file", style=f"bold {t.primary}")
-        hint.append(" attach · ", style=t.muted)
-        hint.append("Esc+Enter", style=f"bold {t.primary}")
-        hint.append(" newline · ", style=t.muted)
-        hint.append("/exit", style=f"bold {t.primary}")
-        hint.append(" quit", style=t.muted)
+        # ── Mobile layout (< 52 columns): crisp mini logo + stacked key/value ──
+        if self.is_mobile:
+            max_cwd = max(14, width - 14)
+            short_cwd = cwd_str if len(cwd_str) <= max_cwd else "…" + cwd_str[-(max_cwd - 1):]
+            body = Text()
+            body.append_text(self.build_mini_logo())
+            body.append("\n")
+            body.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+            body.append(f" v{__version__}\n", style=t.muted)
+            body.append(f"for {self.config.owner_name}\n", style=t.muted)
+            body.append("─" * max(12, width - 6) + "\n", style=t.border)
 
-        right_col = Group(info, meta, hint)
-        grid.add_row(self.build_logo(), right_col)
+            meta = Table.grid(padding=(0, 1))
+            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
+            meta.add_column(overflow="fold")
+            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]")
+            meta.add_row(provider_label, Text.from_markup(provider_line))
+            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/] · [{t.primary}]{t.name}[/]"))
+            meta.add_row("Dir", f"[{t.muted}]{short_cwd}[/]")
 
-        panel = Panel(
-            grid,
-            border_style=t.border,
-            box=box.ROUNDED,
-            padding=(1, 2),
-        )
+            hint = Text.assemble(
+                ("\n/help", f"bold {t.primary}"),
+                (" · ", t.muted),
+                ("@file", f"bold {t.primary}"),
+                (" · ", t.muted),
+                ("/theme", f"bold {t.primary}"),
+                (" · ", t.muted),
+                ("/exit", f"bold {t.primary}"),
+            )
+            panel = Panel(
+                Group(body, meta, hint),
+                border_style=t.primary,
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        # ── Compact / split-pane layout (52–75 columns): stacked logo + panel ──
+        elif self.is_compact:
+            info = Text()
+            info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+            info.append(f"  v{__version__}", style=t.muted)
+            info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
+            info.append("─" * max(20, min(48, width - 8)) + "\n", style=t.border)
+
+            meta = Table.grid(padding=(0, 2))
+            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
+            meta.add_column(overflow="fold")
+            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
+            meta.add_row(provider_label, Text.from_markup(provider_line))
+            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]· theme: {t.name} · mem: {mem_label}[/dim]"))
+            meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
+
+            hint = Text()
+            hint.append("\nTips: ", style=f"bold {t.muted}")
+            hint.append("/help", style=f"bold {t.primary}")
+            hint.append(" · ", t.muted)
+            hint.append("@file", style=f"bold {t.primary}")
+            hint.append(" · ", t.muted)
+            hint.append("/theme", style=f"bold {t.primary}")
+            hint.append(" · ", t.muted)
+            hint.append("/exit", style=f"bold {t.primary}")
+
+            panel = Panel(
+                Group(self.build_logo(), Text(""), info, meta, hint),
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(1, 1),
+            )
+        # ── Wide desktop layout (>= 76 columns): sleek side-by-side banner ──
+        else:
+            grid = Table.grid(padding=(0, 3))
+            grid.add_column(justify="left", no_wrap=True)
+            grid.add_column(justify="left")
+
+            info = Text()
+            info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+            info.append(f"  v{__version__}", style=t.muted)
+            info.append(f"  ·  for {self.config.owner_name}\n", style=t.muted)
+            info.append("─────────────────────────────────────────────\n", style=t.border)
+
+            meta = Table.grid(padding=(0, 2))
+            meta.add_column(style=f"bold {t.muted}", no_wrap=True)
+            meta.add_column()
+            meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
+            if self.config.is_remote_api():
+                key_badge = (
+                    f"[{t.success}]● key ready[/]"
+                    if ollama_online
+                    else f"[{t.warning}]○ key missing (/key)[/]"
+                )
+                meta.add_row("Provider", Text.from_markup(f"{key_badge}  [dim]{self.config.provider} API[/dim]"))
+            else:
+                meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
+            meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme: {t.name}  ·  memory: {mem_label}[/dim]"))
+            meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
+
+            hint = Text()
+            hint.append("\nTips: ", style=f"bold {t.muted}")
+            hint.append("/help", style=f"bold {t.primary}")
+            hint.append(" commands · ", style=t.muted)
+            hint.append("@file", style=f"bold {t.primary}")
+            hint.append(" attach · ", style=t.muted)
+            hint.append("Esc+Enter", style=f"bold {t.primary}")
+            hint.append(" newline · ", style=t.muted)
+            hint.append("/exit", style=f"bold {t.primary}")
+            hint.append(" quit", style=t.muted)
+
+            right_col = Group(info, meta, hint)
+            grid.add_row(self.build_logo(), right_col)
+
+            panel = Panel(
+                grid,
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(1, 2),
+            )
         self.console.print()
         self.console.print(panel)
         if not ollama_online:
@@ -203,7 +305,12 @@ class TerminalUI:
         t = self.theme
         status = f" [{t.muted}]· streaming…[/]" if streaming else ""
         title = f"[bold {t.primary}]✦[/] [bold {t.secondary}]rabbuni[/]{status}"
-        subtitle = f"[{t.muted}]{self.config.provider}:{self.config.model}[/]"
+        subtitle = (
+            f"[{t.muted}]{self.config.model}[/]"
+            if self.is_mobile
+            else f"[{t.muted}]{self.config.provider}:{self.config.model}[/]"
+        )
+        pad = (0, 1) if self.is_compact else (1, 2)
         return Panel(
             self.render_markdown(content),
             title=title,
@@ -212,7 +319,7 @@ class TerminalUI:
             subtitle_align="right",
             border_style=t.primary if streaming else t.border,
             box=box.ROUNDED,
-            padding=(1, 2),
+            padding=pad,
         )
 
     def print_prompt_rule(self) -> None:
@@ -335,16 +442,6 @@ class TerminalUI:
 
     def print_help_table(self) -> None:
         t = self.theme
-        table = Table(
-            title=f"[bold {t.primary}]Commands & Shortcuts[/]",
-            box=box.ROUNDED,
-            border_style=t.border,
-            header_style=f"bold {t.secondary}",
-            show_edge=True,
-            pad_edge=True,
-        )
-        table.add_column("Command", style=f"bold {t.primary}", no_wrap=True)
-        table.add_column("Description", style="white")
         rows = [
             ("/help", "Show this commands & shortcuts table"),
             ("/models", "List available models (local Ollama or active API)"),
@@ -371,6 +468,29 @@ class TerminalUI:
             ("@path/to/file", "Attach a file's contents directly inside your prompt"),
             ("Esc + Enter", "Insert a new line for multi-line prompts"),
         ]
+        if self.is_mobile:
+            lines = Text()
+            for idx, (cmd, desc) in enumerate(rows):
+                if idx:
+                    lines.append("\n")
+                lines.append(cmd, style=f"bold {t.primary}")
+                lines.append(f"\n  {desc}", style=t.muted)
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]Commands[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
+        table = Table(
+            title=f"[bold {t.primary}]Commands & Shortcuts[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+            show_edge=True,
+            pad_edge=True,
+        )
+        table.add_column("Command", style=f"bold {t.primary}", no_wrap=not self.is_compact)
+        table.add_column("Description", style=t.text, overflow="fold")
         for cmd, desc in rows:
             table.add_row(cmd, desc)
         self.console.print(table)
@@ -378,6 +498,26 @@ class TerminalUI:
 
     def print_models_table(self, models: List[ModelInfo], active_model: str) -> None:
         t = self.theme
+        if not models:
+            self.print_warning("No Ollama models found. Install one with: [bold]ollama pull qwen2.5:7b[/bold]")
+            return
+
+        if self.is_mobile:
+            lines = Text()
+            for idx, m in enumerate(models):
+                if idx:
+                    lines.append("\n")
+                mark = "● " if m.name == active_model else "· "
+                mark_color = t.success if m.name == active_model else t.muted
+                lines.append(mark, style=f"bold {mark_color}")
+                lines.append(m.name, style=f"bold {t.primary}")
+                lines.append(f" ({m.size_human} · {m.source})", style=t.muted)
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]Models[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
         table = Table(
             title=f"[bold {t.primary}]Installed Ollama Models[/]",
             box=box.ROUNDED,
@@ -387,41 +527,58 @@ class TerminalUI:
         table.add_column("Active", justify="center", width=6)
         table.add_column("Model", style=f"bold {t.primary}")
         table.add_column("Size", justify="right")
-        table.add_column("Params", justify="right")
-        table.add_column("Quant")
-        table.add_column("Family")
+        if not self.is_compact:
+            table.add_column("Params", justify="right")
+            table.add_column("Quant")
+            table.add_column("Family")
         table.add_column("Source", style=t.muted)
-
-        if not models:
-            self.print_warning("No Ollama models found. Install one with: [bold]ollama pull qwen2.5:7b[/bold]")
-            return
 
         for m in models:
             marker = f"[{t.success}]●[/]" if m.name == active_model else f"[{t.muted}]·[/]"
-            table.add_row(
-                marker,
-                m.name,
-                m.size_human,
-                m.parameter_size or "—",
-                m.quantization or "—",
-                m.family or "—",
-                m.source,
-            )
+            if self.is_compact:
+                table.add_row(marker, m.name, m.size_human, m.source)
+            else:
+                table.add_row(
+                    marker,
+                    m.name,
+                    m.size_human,
+                    m.parameter_size or "—",
+                    m.quantization or "—",
+                    m.family or "—",
+                    m.source,
+                )
         self.console.print(table)
         self.console.print()
 
     def print_tools_table(self, tools: Dict[str, Any], always_allowed: set[str]) -> None:
         t = self.theme
+        if self.is_mobile:
+            lines = Text()
+            for idx, spec in enumerate(tools.values()):
+                if idx:
+                    lines.append("\n")
+                is_auto = self.config.mode == "auto" or not spec.requires_approval
+                badge = "auto" if is_auto else "ask"
+                lines.append(spec.name, style=f"bold {t.primary}")
+                lines.append(f" [{badge}]", style=t.success if is_auto else t.warning)
+                lines.append(f"\n  {spec.description}", style=t.muted)
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]Tools[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
         table = Table(
             title=f"[bold {t.primary}]Available Agent Tools[/]",
             box=box.ROUNDED,
             border_style=t.border,
             header_style=f"bold {t.secondary}",
         )
-        table.add_column("Tool", style=f"bold {t.primary}", no_wrap=True)
-        table.add_column("Category", style=t.muted)
+        table.add_column("Tool", style=f"bold {t.primary}", no_wrap=not self.is_compact)
+        if not self.is_compact:
+            table.add_column("Category", style=t.muted)
         table.add_column("Approval")
-        table.add_column("Description")
+        table.add_column("Description", overflow="fold")
 
         for spec in tools.values():
             if self.config.mode == "auto" or not spec.requires_approval:
@@ -430,7 +587,10 @@ class TerminalUI:
                 appr = f"[{t.success}]allowed (session)[/]"
             else:
                 appr = f"[{t.warning}]ask[/]"
-            table.add_row(spec.name, spec.category, appr, spec.description)
+            if self.is_compact:
+                table.add_row(spec.name, appr, spec.description)
+            else:
+                table.add_row(spec.name, spec.category, appr, spec.description)
         self.console.print(table)
         self.console.print()
 
@@ -439,6 +599,19 @@ class TerminalUI:
         if not sessions:
             self.print_info("No saved sessions yet. Use [bold]/save my-session[/bold] to save one.")
             return
+        if self.is_mobile:
+            lines = Text()
+            for idx, s in enumerate(sessions):
+                if idx:
+                    lines.append("\n")
+                lines.append(s["name"], style=f"bold {t.primary}")
+                lines.append(f" ({s['turns']}t · {s['model'] or '—'})", style=t.muted)
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]Sessions[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
         table = Table(
             title=f"[bold {t.primary}]Saved Sessions[/]",
             box=box.ROUNDED,
@@ -448,14 +621,31 @@ class TerminalUI:
         table.add_column("Name", style=f"bold {t.primary}")
         table.add_column("Model")
         table.add_column("Turns", justify="right")
-        table.add_column("Saved At", style=t.muted)
+        if not self.is_compact:
+            table.add_column("Saved At", style=t.muted)
         for s in sessions:
-            table.add_row(s["name"], s["model"] or "—", str(s["turns"]), s["saved_at"] or "—")
+            if self.is_compact:
+                table.add_row(s["name"], s["model"] or "—", str(s["turns"]))
+            else:
+                table.add_row(s["name"], s["model"] or "—", str(s["turns"]), s["saved_at"] or "—")
         self.console.print(table)
         self.console.print()
 
     def print_status_table(self, rows: List[tuple[str, str]], title: str = "Session Status") -> None:
         t = self.theme
+        if self.is_mobile:
+            lines = Text()
+            for idx, (key, val) in enumerate(rows):
+                if idx:
+                    lines.append("\n")
+                lines.append(f"{key}: ", style=f"bold {t.secondary}")
+                lines.append_text(Text.from_markup(val))
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]{title}[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
         table = Table(
             title=f"[bold {t.primary}]{title}[/]",
             box=box.ROUNDED,
@@ -463,7 +653,7 @@ class TerminalUI:
             header_style=f"bold {t.secondary}",
         )
         table.add_column("Setting", style=f"bold {t.secondary}", no_wrap=True)
-        table.add_column("Value")
+        table.add_column("Value", overflow="fold")
         for key, val in rows:
             table.add_row(key, val)
         self.console.print(table)
