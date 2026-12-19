@@ -391,6 +391,23 @@ class TerminalUI:
         cols = max(10, (self.console.width or 80) - 1)
         self.console.print(Text("─" * cols, style=t.border), no_wrap=True, overflow="crop")
 
+    def print_user_message(self, content: str) -> None:
+        """Render the submitted question in a crisp rounded box linked visually to its answer."""
+        t = self.theme
+        cleaned = content.strip()
+        if not cleaned:
+            return
+        panel = Panel(
+            Text(cleaned, style=t.text),
+            title=f"[bold {t.primary}]● you[/]",
+            title_align="left",
+            border_style=t.primary,
+            box=box.ROUNDED,
+            padding=(0, 1),
+        )
+        self.console.print(panel)
+        self.console.print()
+
     def print_assistant_header(self) -> None:
         t = self.theme
         self.console.print(

@@ -128,3 +128,21 @@ def test_prompt_session_kwargs_match_installed_prompt_toolkit() -> None:
         assert kw in init_params, f"{kw} missing from PromptSession.__init__"
     for kw in ("style", "bottom_toolbar", "placeholder", "multiline"):
         assert kw in prompt_params, f"{kw} missing from PromptSession.prompt"
+
+
+def test_user_message_box_renders_cleanly() -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rabbuni_cli.ui import TerminalUI, build_rich_theme
+
+    cfg = Config(theme="ocean")
+    for width in (38, 62, 96):
+        buf = StringIO()
+        ui = TerminalUI(cfg, console=Console(file=buf, width=width, theme=build_rich_theme(cfg.get_theme())))
+        ui.print_user_message("Explain Python decorators with a short example")
+        out = buf.getvalue()
+        assert "● you" in out
+        assert "Explain Python decorators" in out
+        assert all(len(line) <= width for line in out.splitlines())
