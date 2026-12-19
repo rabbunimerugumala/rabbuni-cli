@@ -31,14 +31,14 @@ LOGO_LINES = [
     ("╚═╝  ╚═╝ ╚═╝  ╚════╝", " "),
 ]
 
+# Iconic Unicode block emblem mirroring assets/icon.png (> R _ + ✦)
 LOGO_MARK = [
-    "╭──────────────╮",
-    "│  ██████╗     │",
-    "│  ██╔══██╗ >_ │",
-    "│  ██████╔╝    │",
-    "│  ██╔══██╗  ✦ │",
-    "│  ██║  ██║    │",
-    "╰──────────────╯",
+    "              ✦  ",
+    " ██╗  ██████╗    ",
+    "  ╚██╗██╔══██╗   ",
+    "   ██║██████╔╝   ",
+    "  ╔██╝██╔══██╗   ",
+    " ██╔╝ ██║  ██║ ▄▄",
 ]
 
 
@@ -96,24 +96,27 @@ class TerminalUI:
         return self.config.get_theme()
 
     def build_logo(self) -> Text:
+        """Render the > R _ ✦ emblem with a smooth theme gradient matching icon.png."""
         t = self.theme
-        colors = [t.primary, t.primary, t.secondary, t.secondary, t.success, t.primary, t.border]
+        row_colors = [t.success, t.primary, t.primary, t.secondary, t.secondary, t.primary]
         text = Text()
         for idx, line in enumerate(LOGO_MARK):
             if idx:
                 text.append("\n")
             if "✦" in line:
                 left, right = line.split("✦", 1)
-                text.append(left, style=f"bold {colors[idx]}")
+                text.append(left)
                 text.append("✦", style=f"bold {t.success}")
-                text.append(right, style=f"bold {colors[idx]}")
-            elif ">_" in line:
-                left, right = line.split(">_", 1)
-                text.append(left, style=f"bold {colors[idx]}")
-                text.append(">_", style=f"bold {t.success}")
-                text.append(right, style=f"bold {colors[idx]}")
+                text.append(right)
+            elif "▄▄" in line:
+                left, right = line.split("▄▄", 1)
+                text.append(left[:6], style=f"bold {t.primary}")
+                text.append(left[6:], style=f"bold {t.secondary}")
+                text.append("▄▄", style=f"bold {t.success}")
+                text.append(right)
             else:
-                text.append(line, style=f"bold {colors[idx]}")
+                text.append(line[:6], style=f"bold {t.primary}")
+                text.append(line[6:], style=f"bold {row_colors[idx]}")
         return text
 
     @property
@@ -131,9 +134,11 @@ class TerminalUI:
         t = self.theme
         return Text.assemble(
             ("╭── ", t.border),
-            ("R", f"bold {t.primary}"),
-            (" >_ ", f"bold {t.success}"),
-            ("✦", f"bold {t.secondary}"),
+            ("❯", f"bold {t.primary}"),
+            ("R", f"bold {t.secondary}"),
+            ("_", f"bold {t.success}"),
+            ("  ", ""),
+            ("✦", f"bold {t.success}"),
             (" ──╮", t.border),
         )
 
@@ -319,7 +324,7 @@ class TerminalUI:
             right_col = Group(header_group, meta, hint)
 
             grid = Table.grid(padding=(0, 3), expand=True)
-            grid.add_column(justify="center", vertical="middle", no_wrap=True)
+            grid.add_column(justify="left", vertical="middle", no_wrap=True)
             grid.add_column(justify="left", ratio=1)
             grid.add_row(self.build_logo(), right_col)
 

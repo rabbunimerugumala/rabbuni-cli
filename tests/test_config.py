@@ -78,7 +78,7 @@ def test_responsive_banner_and_tables() -> None:
         assert "…" not in output or "Folder" in output
         if width < 52:
             assert ui.is_mobile is True
-            assert "R >_ ✦" in output
+            assert "❯R_" in output
         elif width < 76:
             assert ui.is_mobile is False
             assert ui.is_compact is True
