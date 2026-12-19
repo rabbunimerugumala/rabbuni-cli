@@ -92,37 +92,50 @@ rabbuni config set model qwen2.5:7b
 ```
 
 ### 2. Google AI Studio (API Key — Great for Low-RAM Laptops!)
-No local model download or GPU needed. Run **`rabbuni setup`** and choose **`google`**, or configure directly:
+No local model download or GPU needed.
 
-**Windows CMD (temporary env var — nothing saved on disk!):**
+**Fastest way — right inside `rabbuni` chat (3 commands):**
+```text
+/provider google
+/key
+/status
+```
+- `/provider google` switches the backend to Google AI Studio (`https://generativelanguage.googleapis.com/v1beta/openai`) and sets the default model to `gemini-2.5-flash`.
+- `/key` prompts you to paste your API key with **hidden input** (nothing echoes on screen) and saves it to `~/.rabbuni/config.json`.
+- `/status` confirms it's ready and shows your **masked** key (`AIza••••1234`).
+- Optional: run `/models` to list available models and `/model <name>` to switch models.
+
+**Or use a temporary environment variable (nothing saved on disk):**
 ```cmd
+:: Windows CMD
 set GEMINI_API_KEY=YOUR_GOOGLE_AI_STUDIO_KEY
 rabbuni --provider google -m gemini-2.5-flash
 ```
-
-**Windows PowerShell:**
 ```powershell
+# Windows PowerShell
 $env:GEMINI_API_KEY = "YOUR_GOOGLE_AI_STUDIO_KEY"
 rabbuni --provider google -m gemini-2.5-flash
 ```
-
-**macOS / Linux:**
 ```bash
+# macOS / Linux
 export GEMINI_API_KEY="YOUR_GOOGLE_AI_STUDIO_KEY"
 rabbuni --provider google -m gemini-2.5-flash
-```
-
-**Or save securely inside Rabbuni CLI (hidden input — never echoed):**
-```text
-rabbuni config set provider google
-rabbuni config set model gemini-2.5-flash
-rabbuni
-/key
 ```
 
 > **Note:** Key lookup order is `RABBUNI_API_KEY` → provider env var (`GEMINI_API_KEY` or `OPENAI_API_KEY`) → `~/.rabbuni/config.json`. Keys are **always masked** (`AIza••••1234`) in `doctor`, `config show`, and `/status`.
 
 ### 3. Any Custom OpenAI-Compatible API (Groq, OpenRouter, LM Studio, vLLM, etc.)
+
+**Option A — right inside `rabbuni` chat using the wizard:**
+```text
+/setup
+```
+1. Choose **`3` (`openai_compat`)**
+2. Enter the provider's **API base URL** (e.g., `https://api.groq.com/openai/v1` or `https://openrouter.ai/api/v1`)
+3. Paste your **API key** (hidden input)
+4. Pick or type the **model name**
+
+**Option B — set from terminal, then enter your key inside chat:**
 ```bash
 rabbuni config set provider openai_compat
 rabbuni config set api_base_url https://YOUR-PROVIDER-ENDPOINT/v1
@@ -130,7 +143,19 @@ rabbuni config set model YOUR_MODEL_NAME
 rabbuni          # then run /key to enter your key securely
 ```
 
-### 4. Local Network Ollama (Strong PC → Weaker Laptop)
+### 4. Quick Switching Inside Chat (Anytime)
+```text
+/provider ollama      # switch back to local Ollama anytime
+/provider google      # switch back to Google AI Studio
+/models               # list models from the active backend
+/model <name>         # change the active model
+/key                  # view masked key or enter a new one (hidden input)
+/key clear            # delete saved API key from config.json
+/retry                # re-run your last prompt using the new provider/model
+/status               # confirm active provider, URL, and masked key
+```
+
+### 5. Local Network Ollama (Strong PC → Weaker Laptop)
 Keep Ollama running on your main PC and point a second laptop on the same Wi-Fi to it:
 ```bash
 rabbuni config set provider ollama
