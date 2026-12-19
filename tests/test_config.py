@@ -76,10 +76,10 @@ def test_responsive_banner_and_tables() -> None:
         assert "16,384" in output
         assert "qwen2.5-coder:14b-instruct" in output
         assert "…" not in output or "Folder" in output
-        if width < 52:
+        if width < 58:
             assert ui.is_mobile is True
             assert "❯R_" in output
-        elif width < 76:
+        elif width < 80:
             assert ui.is_mobile is False
             assert ui.is_compact is True
         else:

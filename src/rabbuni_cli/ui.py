@@ -236,18 +236,22 @@ class TerminalUI:
                 text.append(line[6:], style=f"bold {row_colors[idx]}")
         return text
 
-    def _build_banner_width(self) -> int:
+    def _live_width(self) -> int:
+        """Read explicit Console width (for tests) or real live terminal width on every render."""
+        explicit = getattr(self.console, "_width", None)
+        if explicit is not None:
+            return int(explicit)
         return shutil.get_terminal_size((self.console.width or 80, 24)).columns
 
     @property
     def is_mobile(self) -> bool:
-        """True on narrow terminals (Termux, mobile SSH, narrow split panes)."""
-        return (self.console.width or 80) < 52
+        """True on narrow terminals (Termux, mobile SSH, narrow Windows Terminal panes)."""
+        return self._live_width() < 58
 
     @property
     def is_compact(self) -> bool:
         """True on medium-narrow terminals where side-by-side panels wrap awkwardly."""
-        return (self.console.width or 80) < 76
+        return self._live_width() < 80
 
     def build_mini_logo(self) -> Text:
         """Sleek centered emblem for mobile / Termux screens."""
@@ -314,7 +318,7 @@ class TerminalUI:
         memory_loaded: bool,
     ) -> None:
         t = self.theme
-        width = self.console.width or 80
+        width = self._live_width()
         status_dot = f"[{t.success}]● online[/]" if ollama_online else f"[{t.warning}]○ offline[/]"
         ver_suffix = f" [dim]v{ollama_version}[/dim]" if ollama_version else ""
         mem_label = f"[{t.success}]loaded[/]" if memory_loaded else f"[{t.muted}]empty[/]"
@@ -337,8 +341,9 @@ class TerminalUI:
             provider_line = f"{status_dot}{ver_suffix}  [dim]({count_word})[/dim]"
             provider_label = "Ollama"
 
-        # ── Mobile layout (< 52 columns): centered mini logo + full wrapped text ──
+        # ── Mobile / narrow layout (< 58 cols): clean borderless-right card (resize-proof!) ──
         if self.is_mobile:
+            rule_w = max(16, width - 1)
             meta = self._build_banner_meta(
                 provider_label=provider_label,
                 provider_line=provider_line,
@@ -362,21 +367,32 @@ class TerminalUI:
             title_mobile.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
             title_mobile.append(f"  v{__version__}\n", style=f"bold {t.secondary}")
             title_mobile.append(f"for {self.config.owner_name}", style=t.muted)
-            panel = Panel(
-                Group(
-                    Align.center(self.build_mini_logo()),
-                    title_mobile,
-                    Rule(style=t.border, characters="─"),
-                    meta,
-                    Rule(style=t.border, characters="─"),
-                    hint,
-                ),
-                border_style=t.primary,
-                box=box.ROUNDED,
-                padding=(0, 1),
-            )
-        # ── Compact / split-pane layout (52–75 columns): centered full logo + full text ──
-        elif self.is_compact:
+
+            self.console.print()
+            self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
+            self.console.print(Align.center(self.build_mini_logo()))
+            self.console.print(title_mobile)
+            self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
+            self.console.print(meta)
+            self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
+            self.console.print(hint)
+            self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
+            if not ollama_online:
+                if self.config.is_remote_api():
+                    self.print_warning(
+                        f"API key is missing for [bold]{self.config.provider}[/bold]. "
+                        "Type [bold]/key[/bold] to enter it securely or run [bold]rabbuni setup[/bold]."
+                    )
+                else:
+                    self.print_warning(
+                        "Ollama server is offline. Type [bold]/start[/bold] or run [bold]ollama serve[/bold]."
+                    )
+            self.console.print()
+            return
+
+        # ── Compact / split-pane layout (58–79 cols): centered logo, resize-proof rules ──
+        if self.is_compact:
+            rule_w = max(24, width - 1)
             meta = self._build_banner_meta(
                 provider_label=provider_label,
                 provider_line=provider_line,
@@ -386,74 +402,83 @@ class TerminalUI:
                 pad_cols=2,
                 include_ctx=True,
             )
-            hint = Text.assemble(
-                ("Tips: ", f"bold {t.muted}"),
-                ("/help", f"bold {t.primary}"),
-                (" commands · ", t.muted),
-                ("@file", f"bold {t.primary}"),
-                (" attach · ", t.muted),
-                ("/theme", f"bold {t.primary}"),
-                (" colors · ", t.muted),
-                ("/exit", f"bold {t.primary}"),
-                (" quit", t.muted),
-            )
-            panel = Panel(
-                Group(
-                    Align.center(self.build_logo()),
-                    Text(""),
-                    Align.center(self._build_title_line(compact=False)),
-                    Rule(style=t.border, characters="─"),
-                    meta,
-                    Text(""),
-                    Align.center(hint),
-                ),
-                border_style=t.primary,
-                box=box.ROUNDED,
-                padding=(1, 2),
-            )
-        # ── Wide desktop layout (>= 76 columns): sleek side-by-side banner ──
-        else:
-            meta = self._build_banner_meta(
-                provider_label=provider_label,
-                provider_line=provider_line,
-                mode_color=mode_color,
-                mem_label=mem_label,
-                cwd_str=cwd_str,
-                pad_cols=2,
-                include_ctx=True,
-            )
-            hint = Text.assemble(
-                ("\nTips: ", f"bold {t.muted}"),
-                ("/help", f"bold {t.primary}"),
-                (" commands · ", t.muted),
-                ("@file", f"bold {t.primary}"),
-                (" attach · ", t.muted),
-                ("Esc+Enter", f"bold {t.primary}"),
-                (" newline · ", t.muted),
-                ("/theme", f"bold {t.primary}"),
-                (" colors · ", t.muted),
-                ("/exit", f"bold {t.primary}"),
-                (" quit", t.muted),
-            )
+            hint = Text(justify="center")
+            hint.append("Tips: ", style=f"bold {t.muted}")
+            hint.append("/help", style=f"bold {t.primary}")
+            hint.append(" commands · ", style=t.muted)
+            hint.append("@file", style=f"bold {t.primary}")
+            hint.append(" attach · ", style=t.muted)
+            hint.append("/theme", style=f"bold {t.primary}")
+            hint.append(" colors · ", style=t.muted)
+            hint.append("/exit", style=f"bold {t.primary}")
+            hint.append(" quit", style=t.muted)
 
-            divider_len = max(36, min(52, width - 28))
-            header_group = Group(
-                self._build_title_line(compact=False),
-                Text("─" * divider_len, style=t.border),
-            )
-            right_col = Group(header_group, meta, hint)
+            self.console.print()
+            self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
+            self.console.print(Align.center(self.build_logo()))
+            self.console.print()
+            self.console.print(Align.center(self._build_title_line(compact=False)))
+            self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
+            self.console.print(meta)
+            self.console.print()
+            self.console.print(hint)
+            self.console.print(Text("─" * rule_w, style=t.primary), no_wrap=True, overflow="crop")
+            if not ollama_online:
+                if self.config.is_remote_api():
+                    self.print_warning(
+                        f"API key is missing for [bold]{self.config.provider}[/bold]. "
+                        "Type [bold]/key[/bold] to enter it securely or run [bold]rabbuni setup[/bold]."
+                    )
+                else:
+                    self.print_warning(
+                        "Ollama server is not running right now. Type [bold]/start[/bold] to launch it "
+                        "or run [bold]ollama serve[/bold] in another terminal."
+                    )
+            self.console.print()
+            return
 
-            grid = Table.grid(padding=(0, 3), expand=True)
-            grid.add_column(justify="left", vertical="middle", no_wrap=True)
-            grid.add_column(justify="left", ratio=1)
-            grid.add_row(self.build_logo(), right_col)
+        # ── Wide desktop layout (>= 80 cols): full-width side-by-side banner ──
+        meta = self._build_banner_meta(
+            provider_label=provider_label,
+            provider_line=provider_line,
+            mode_color=mode_color,
+            mem_label=mem_label,
+            cwd_str=cwd_str,
+            pad_cols=2,
+            include_ctx=True,
+        )
+        hint = Text.assemble(
+            ("\nTips: ", f"bold {t.muted}"),
+            ("/help", f"bold {t.primary}"),
+            (" commands · ", t.muted),
+            ("@file", f"bold {t.primary}"),
+            (" attach · ", t.muted),
+            ("Esc+Enter", f"bold {t.primary}"),
+            (" newline · ", t.muted),
+            ("/theme", f"bold {t.primary}"),
+            (" colors · ", t.muted),
+            ("/exit", f"bold {t.primary}"),
+            (" quit", t.muted),
+        )
 
-            panel = Panel(
-                grid,
-                border_style=t.border,
-                box=box.ROUNDED,
-                padding=(1, 2),
-            )
+        divider_len = max(36, min(60, width - 30))
+        header_group = Group(
+            self._build_title_line(compact=False),
+            Text("─" * divider_len, style=t.border),
+        )
+        right_col = Group(header_group, meta, hint)
+
+        grid = Table.grid(padding=(0, 3), expand=True)
+        grid.add_column(justify="left", vertical="middle", no_wrap=True)
+        grid.add_column(justify="left", ratio=1)
+        grid.add_row(self.build_logo(), right_col)
+
+        panel = Panel(
+            grid,
+            border_style=t.border,
+            box=box.ROUNDED,
+            padding=(1, 2),
+        )
         self.console.print()
         self.console.print(panel)
         if not ollama_online:
@@ -533,6 +558,21 @@ class TerminalUI:
             sub_parts.append(f"{steps} steps")
         subtitle = f"[{t.muted}]{' · '.join(sub_parts)}[/]"
 
+        if self.is_mobile:
+            rule_w = max(16, self._live_width() - 1)
+            lines: List[Any] = [
+                Text.assemble(("╭─ ", t.border), ("● you", f"bold {t.primary}")),
+                Text(f"│ {user_prompt.strip()}", style=t.text),
+                Text("─" * rule_w, style=t.border),
+                header,
+            ]
+            if assistant_content.strip():
+                lines.append(self.render_markdown(assistant_content))
+            elif thinking_renderable is not None:
+                lines.append(thinking_renderable)
+            lines.append(Text.assemble(("╰─ ", t.border), (" · ".join(sub_parts), t.muted)))
+            return Group(*lines)
+
         return Panel(
             Group(*body_parts),
             title=f"[bold {t.primary}]● you[/]",
@@ -541,13 +581,13 @@ class TerminalUI:
             subtitle_align="right",
             border_style=t.primary if streaming else t.secondary,
             box=box.ROUNDED,
-            padding=(0, 1) if self.is_mobile else (0, 2),
+            padding=(0, 2),
         )
 
     def print_prompt_rule(self) -> None:
         """Draw a subtle themed divider matching the current terminal width."""
         t = self.theme
-        cols = max(10, shutil.get_terminal_size((self.console.width or 80, 24)).columns - 1)
+        cols = max(10, self._live_width() - 1)
         self.console.print(Text("─" * cols, style=t.border), no_wrap=True, overflow="crop")
 
     def erase_last_lines(self, count: int = 1) -> None:
