@@ -8,7 +8,7 @@
 
 Run 100% locally on your own machine, **or** plug in your own API key on a low-RAM laptop — rich Markdown, syntax-highlighted code, formatted tables, live diffs & local tools right inside your terminal.
 
-[![Version](https://img.shields.io/badge/version-1.2.0-22D3EE?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.0-22D3EE?style=flat-square)](CHANGELOG.md)
 [![Python](https://img.shields.io/badge/python-3.10%2B-34D399?style=flat-square)](https://www.python.org/)
 [![Backends](https://img.shields.io/badge/backends-Ollama%20%7C%20Google%20AI%20Studio%20%7C%20API-818CF8?style=flat-square)](#choose-your-backend-local-or-api-key)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-64748B?style=flat-square)](#install-on-any-system)
