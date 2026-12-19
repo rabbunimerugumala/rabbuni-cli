@@ -40,6 +40,13 @@ def get_memory_path() -> Path:
     return get_app_dir() / "MEMORY.md"
 
 
+def get_skills_dir() -> Path:
+    """Return directory holding reusable on-demand Markdown skills (~/.rabbuni/skills)."""
+    path = get_app_dir() / "skills"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 @dataclass(frozen=True)
 class Theme:
     """Dark-mode-first terminal UI color palette."""
@@ -200,6 +207,7 @@ class Config:
     num_ctx: int = 16384
     max_steps: int = 12
     theme: str = "ocean"
+    text_color: str = ""  # Optional custom output text color override (e.g. "cyan", "#A7F3D0")
     mode: str = "ask"  # "ask" (confirm risky tools) or "auto"
     show_thinking: bool = True
     owner_name: str = field(default_factory=detect_default_user_name)
@@ -244,7 +252,25 @@ class Config:
         return self.system_prompt.strip() or build_system_prompt(self.owner_name)
 
     def get_theme(self) -> Theme:
-        return THEMES.get(self.theme, THEMES["ocean"])
+        base = THEMES.get(self.theme, THEMES["ocean"])
+        custom = self.text_color.strip()
+        if not custom:
+            return base
+        return Theme(
+            name=base.name,
+            primary=base.primary,
+            secondary=base.secondary,
+            success=base.success,
+            warning=base.warning,
+            error=base.error,
+            muted=base.muted,
+            border=base.border,
+            text=custom,
+            code_theme=base.code_theme,
+            toolbar_bg=base.toolbar_bg,
+            toolbar_fg=base.toolbar_fg,
+            menu_active_bg=base.menu_active_bg,
+        )
 
     def save(self, path: Path | None = None) -> Path:
         target = path or get_config_path()

@@ -1,0 +1,36 @@
+name: Build Standalone EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pyinstaller
+
+      - name: Run test suite
+        run: pytest -v
+
+      - name: Build single-file rabbuni.exe
+        run: |
+          pyinstaller --onefile --name rabbuni --icon assets/icon.ico --paths src src/rabbuni_cli/__main__.py
+
+      - name: Upload rabbuni.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rabbuni-windows-exe
+          path: dist/rabbuni.exe

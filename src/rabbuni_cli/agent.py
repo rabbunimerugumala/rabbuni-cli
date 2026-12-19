@@ -14,12 +14,13 @@ from rich.spinner import Spinner
 from rich.text import Text
 
 from .config import Config
-from .memory import load_memory
+from .memory import load_memory, load_project_rules, load_skill
 from .ollama_client import OllamaClient, OllamaError
 from .tools import (
     ToolSpec,
     approval_key,
     build_default_tools,
+    format_plan_summary,
     preview_tool_diff,
     summarize_result,
 )
@@ -100,12 +101,218 @@ class RabbuniAgent:
         self.tools = tools if tools is not None else build_default_tools()
         self.approval_callback = approval_callback or self.ui.ask_approval
         self.messages: List[Dict[str, Any]] = []
+        self.plan: List[Dict[str, str]] = []
+        self.active_skills: List[str] = []
         self.stats = AgentStats()
         self._tool_support_disabled_for: Set[str] = set()
+        if tools is None:
+            self._register_agent_tools()
+
+    def _register_agent_tools(self) -> None:
+        """Attach stateful tools bound to this agent (update_plan & delegate_task)."""
+        self.tools["update_plan"] = ToolSpec(
+            name="update_plan",
+            description="Show or update a live step-by-step task checklist in the user's terminal.",
+            category="workflow",
+            requires_approval=False,
+            func=self._tool_update_plan,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "description": "Ordered list of {title, status} items.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {
+                                    "type": "string",
+                                    "enum": ["pending", "in_progress", "done", "failed"],
+                                },
+                            },
+                            "required": ["title", "status"],
+                        },
+                    }
+                },
+                "required": ["steps"],
+            },
+        )
+        self.tools["delegate_task"] = ToolSpec(
+            name="delegate_task",
+            description=(
+                "Run an isolated read-only helper sub-agent on a focused subtask "
+                "(research, code inspection, or summarization) without cluttering the main chat."
+            ),
+            category="workflow",
+            requires_approval=False,
+            func=self.run_subtask,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task": {
+                        "type": "string",
+                        "description": "Clear instructions for the helper sub-agent.",
+                    }
+                },
+                "required": ["task"],
+            },
+        )
+
+    def _tool_update_plan(self, steps: List[Dict[str, str]]) -> str:
+        valid = {"pending", "in_progress", "done", "failed"}
+        normalized: List[Dict[str, str]] = []
+        for item in steps or []:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            status = str(item.get("status") or "pending").strip().lower()
+            if status not in valid:
+                status = "pending"
+            if title:
+                normalized.append({"title": title, "status": status})
+        self.plan = normalized
+        self.ui.print_plan(self.plan)
+        return format_plan_summary(self.plan)
+
+    def run_subtask(self, task: str) -> str:
+        """Delegate a read-only subtask to an isolated helper agent with fresh context."""
+        cleaned_task = str(task or "").strip()
+        if not cleaned_task:
+            return "Error: Sub-agent task cannot be empty."
+        readonly_names = {
+            "list_dir",
+            "read_file",
+            "search_files",
+            "system_info",
+            "get_system_health",
+            "list_processes",
+            "fetch_url",
+            "web_search",
+            "load_skill",
+        }
+        sub_tools = {k: v for k, v in self.tools.items() if k in readonly_names}
+        sub_cfg = Config(
+            provider=self.config.provider,
+            ollama_url=self.config.ollama_url,
+            api_base_url=self.config.api_base_url,
+            api_key=self.config.api_key,
+            model=self.config.model,
+            temperature=self.config.temperature,
+            num_ctx=self.config.num_ctx,
+            max_steps=min(6, self.config.max_steps),
+            theme=self.config.theme,
+            text_color=self.config.text_color,
+            mode="auto",
+            show_thinking=False,
+            owner_name=self.config.owner_name,
+            system_prompt=(
+                "You are a focused read-only helper sub-agent inside Rabbuni CLI. "
+                "Investigate the requested task concisely and return only the key findings."
+            ),
+            timeout_seconds=self.config.timeout_seconds,
+        )
+        # Silence noisy nested UI banners by using a quiet StringIO console
+        from io import StringIO
+
+        from rich.console import Console
+
+        quiet_ui = TerminalUI(sub_cfg, console=Console(file=StringIO(), width=100))
+        helper = RabbuniAgent(config=sub_cfg, client=self.client, ui=quiet_ui, tools=sub_tools)
+        try:
+            result = helper.run_turn(cleaned_task, live_stream=False)
+            return result.strip() or "(sub-agent returned no text)"
+        except OllamaError as exc:
+            return f"Error running sub-agent: {exc}"
+
+    def load_skill_into_session(self, name: str) -> str:
+        """Load a named skill's instructions into the active session context."""
+        content = load_skill(name)
+        self.messages.append(
+            {
+                "role": "user",
+                "content": f"[Active Skill: {name}]\nFollow these specialized instructions for upcoming tasks:\n\n{content}",
+            }
+        )
+        self.messages.append(
+            {
+                "role": "assistant",
+                "content": f"Loaded skill `{name}` and ready to apply its instructions.",
+            }
+        )
+        if name not in self.active_skills:
+            self.active_skills.append(name)
+        return content
+
+    def compact_context(self, keep_recent: int = 4) -> Tuple[int, int, bool]:
+        """Summarize older turns to shrink context usage while preserving recent messages."""
+        before = estimate_tokens(self.messages)
+        if len(self.messages) <= keep_recent + 2:
+            return before, before, False
+
+        older = self.messages[:-keep_recent]
+        recent = self.messages[-keep_recent:]
+        transcript_lines = []
+        for msg in older:
+            role = msg.get("role", "user")
+            content = str(msg.get("content") or "").strip()
+            if content:
+                transcript_lines.append(f"{role.upper()}: {content[:500]}")
+        transcript = "\n".join(transcript_lines)[-12_000:]
+
+        summary_text = ""
+        used_model = False
+        try:
+            chunks = self.client.chat_stream(
+                model=self.config.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Summarize the key facts, decisions, file paths, and open tasks from this "
+                            "conversation in concise bullet points. Preserve technical details."
+                        ),
+                    },
+                    {"role": "user", "content": transcript},
+                ],
+                tools=None,
+                options=self._build_options(),
+            )
+            parts = [c.content for c in chunks if c.content]
+            summary_text = "".join(parts).strip()
+            used_model = bool(summary_text)
+        except OllamaError:
+            summary_text = ""
+
+        if not summary_text:
+            # Deterministic fallback when model is offline or fails
+            user_points = [
+                f"- User asked: {str(m.get('content') or '').strip()[:140]}"
+                for m in older
+                if m.get("role") == "user"
+            ]
+            summary_text = "\n".join(user_points[-10:]) or "Previous turns compacted."
+
+        self.messages = [
+            {
+                "role": "user",
+                "content": f"[Compacted Conversation Summary]\n{summary_text}",
+            },
+            {
+                "role": "assistant",
+                "content": "Understood — I have the compacted summary and will continue from here.",
+            },
+            *recent,
+        ]
+        after = estimate_tokens(self.messages)
+        return before, after, used_model
 
     def build_system_message(self) -> Dict[str, str]:
         parts = [self.config.effective_system_prompt()]
         parts.append(f"\nCurrent working directory: {Path.cwd()}")
+        rules, rules_path = load_project_rules()
+        if rules and rules_path is not None:
+            parts.append(f"\nProject Rules ({rules_path.name}):\n{rules}")
         memory = load_memory()
         if memory:
             parts.append(f"\nPersonal Memory (~/.rabbuni/MEMORY.md):\n{memory}")
@@ -113,6 +320,8 @@ class RabbuniAgent:
 
     def reset(self) -> None:
         self.messages.clear()
+        self.plan.clear()
+        self.active_skills.clear()
         self.stats.turns = 0
         self.stats.last_response = ""
         self.stats.last_user_prompt = ""

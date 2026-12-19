@@ -31,7 +31,10 @@ Created by **Rabbuni Merugumala** · Commands: `rabbuni` / `rcli`
 | **4 Dark-Mode Color Themes** | `ocean` (default), `emerald`, `amber`, and `rose` — themes answers, headings, inline code, code blocks, tables, prompt input, and autocomplete menu live with `/theme <name>`. |
 | **Interactive Setup Wizard** | Anyone can run `rabbuni setup` to configure their name, backend provider, API key (if used), model, theme, context size, and approval mode in 15 seconds. |
 | **Safe Editing with Diffs** | Colorized unified diffs before `write_file` / `edit_file`, plus `[y] yes · [a] always (session) · [N] no` prompts (or `/mode auto`). |
-| **14 Local Automation & Control Tools** | Files (`list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`, `manage_file`), laptop control (`run_command`, `open_app_or_url`, `clipboard`, `list_processes`, `get_system_health`, `system_info`), web (`fetch_url`), and `save_memory`. |
+| **18 Local, Web & Workflow Tools** | Files (`list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`, `manage_file`), laptop control (`run_command`, `open_app_or_url`, `clipboard`, `list_processes`, `get_system_health`, `system_info`), web (`web_search`, `fetch_url`), memory & skills (`save_memory`, `load_skill`), and workflow (`update_plan`, `delegate_task`). |
+| **Project Rules (`RABBUNI.md`)** | Run `/init` inside any project to create `RABBUNI.md` — automatically loaded whenever you work in that folder (alongside global `MEMORY.md`). |
+| **On-Demand Skills & Compaction** | Store reusable `.md` workflows under `~/.rabbuni/skills/` (`/skills`, `/skill <name>`), and run `/compact` to summarize long chats and free context space. |
+| **Standalone Windows `.exe` Workflow** | Includes `.github/workflows/release-exe.yml` to build a zero-Python `rabbuni.exe` using PyInstaller via GitHub Actions. |
 | **Power Workflow Commands** | `/provider`, `/key`, `/export` to Markdown, `/undo`, `/retry`, `/diff`, `/save`, `/load`, `/sessions`, `/copy`, `/memory`. |
 | **@file Mentions & Pipes** | Attach files inline with `@path/to/file`, run one-shot commands, or pipe stdin from CMD/PowerShell/Bash. |
 | **Cross-Platform Installers** | One-command setup scripts for Windows (`install.ps1` + Desktop shortcut icon) and macOS/Linux (`install.sh`). |
@@ -255,11 +258,18 @@ Every response card (`✦ rabbuni`), prompt input line, divider rule, bottom sta
 | `/models` | List available models (local Ollama or active API) |
 | `/model <name>` | Switch active model (persisted as default) |
 | `/provider [name]` | View or switch backend (`ollama`, `google`, `openai_compat`) |
+| `/url [base_url]` | View or set custom OpenAI-compatible API base URL live |
 | `/key [clear]` | View (masked), enter (hidden input), or clear your API key |
 | `/start` | Launch local `ollama serve` in the background |
-| `/tools` | Show all 14 tools and approval state |
+| `/tools` | Show all 18 tools and approval state |
+| `/plan` | View the current live task checklist |
+| `/skills` | List reusable on-demand skills under `~/.rabbuni/skills/` |
+| `/skill <name\|new <n>>` | Load a skill into chat or create a starter template |
+| `/init` | Create starter `RABBUNI.md` project rules in the current folder |
+| `/compact` | Summarize older chat turns to free context window space |
 | `/mode <ask\|auto>` | Toggle approval prompts vs auto-approve |
 | `/theme <name>` | Switch color theme (`ocean`, `emerald`, `amber`, `rose`) |
+| `/textcolor <color\|reset>` | Customize output body text color independently from the theme |
 | `/memory [add <text>\|clear]` | View, append, or clear personal `~/.rabbuni/MEMORY.md` |
 | `/save [name]` | Save the current conversation session |
 | `/load <name>` | Resume a saved session |
@@ -268,9 +278,10 @@ Every response card (`✦ rabbuni`), prompt input line, divider rule, bottom sta
 | `/undo` | Remove the last user turn and reply |
 | `/retry` | Re-run your last prompt (great after switching models/providers) |
 | `/diff` | Show `git status` and `git diff --stat` |
+| `/update` | Pull the latest updates from GitHub (`git pull --ff-only`) |
 | `/setup` | Re-run the interactive setup wizard anytime |
-| `/status` | Show provider, model, masked key, context estimate, speed & system info |
-| `/copy` | Copy the last assistant response to clipboard |
+| `/status` | Show provider, model, masked key, rules, skills, context & system info |
+| `/copy [code]` | Copy the last response (or *only* the last fenced code block) |
 | `/clear` | Clear conversation messages |
 | `/exit` | Quit Rabbuni CLI (also `Ctrl+D` or `quit`) |
 
@@ -320,7 +331,7 @@ rabbuni-cli/
 │   ├── config.py              # Config, provider presets, masked keys & 4 color themes
 │   ├── ollama_client.py       # Resilient httpx Ollama client + disk scan + /start
 │   ├── api_client.py          # SSE streaming client for Google AI Studio & OpenAI-compat APIs
-│   ├── tools.py               # 14 local file, laptop control, web & automation tools + diffs
+│   ├── tools.py               # 18 local file, laptop, web search, skill & automation tools
 │   ├── memory.py              # MEMORY.md & session persistence
 │   ├── agent.py               # Multi-provider tool-calling loop, @file, /undo, /export
 │   ├── ui.py                  # Rich banner, Markdown, code blocks, tables & diffs

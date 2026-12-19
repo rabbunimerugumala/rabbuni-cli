@@ -17,9 +17,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from urllib.parse import parse_qs, unquote, urlparse
+
 import httpx
 
-from .memory import append_memory
+from .memory import append_memory, list_skills, load_skill
 
 MAX_OUTPUT_CHARS = 18_000
 IGNORED_DIRS = {
@@ -503,6 +505,122 @@ def tool_fetch_url(url: str) -> str:
     return _truncate(f"URL: {target}\n\n{text}")
 
 
+class _SearchResultParser(HTMLParser):
+    """Parse DuckDuckGo HTML search results with Python stdlib only."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.results: List[Dict[str, str]] = []
+        self._in_title = False
+        self._in_snippet = False
+        self._cur_title: List[str] = []
+        self._cur_snippet: List[str] = []
+        self._cur_url = ""
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        attr = dict(attrs)
+        cls = attr.get("class", "")
+        if tag == "a" and "result__a" in cls:
+            self._in_title = True
+            self._cur_title = []
+            self._cur_url = _unwrap_ddg_url(attr.get("href", ""))
+        elif tag in ("a", "div", "span") and "result__snippet" in cls:
+            self._in_snippet = True
+            self._cur_snippet = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._in_title:
+            self._in_title = False
+            title = "".join(self._cur_title).strip()
+            if title and self._cur_url:
+                self.results.append({"title": title, "url": self._cur_url, "snippet": ""})
+        elif self._in_snippet and tag in ("a", "div", "span"):
+            self._in_snippet = False
+            snippet = " ".join("".join(self._cur_snippet).split())
+            if self.results and not self.results[-1]["snippet"]:
+                self.results[-1]["snippet"] = snippet
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._cur_title.append(data)
+        elif self._in_snippet:
+            self._cur_snippet.append(data)
+
+
+def _unwrap_ddg_url(href: str) -> str:
+    if not href:
+        return ""
+    if href.startswith("//"):
+        href = "https:" + href
+    parsed = urlparse(href)
+    if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
+        qs = parse_qs(parsed.query)
+        if qs.get("uddg"):
+            return unquote(qs["uddg"][0])
+    return href
+
+
+def parse_web_search_html(html_text: str, max_results: int = 5) -> List[Dict[str, str]]:
+    """Extract clean title/url/snippet records from DuckDuckGo HTML markup."""
+    parser = _SearchResultParser()
+    parser.feed(html_text)
+    limit = max(1, min(int(max_results), 10))
+    return parser.results[:limit]
+
+
+def tool_web_search(query: str, max_results: int = 5) -> str:
+    """Search the web via DuckDuckGo HTML endpoint (zero API key required)."""
+    q = query.strip()
+    if not q:
+        return "Error: Search query cannot be empty."
+    try:
+        with httpx.Client(
+            timeout=12.0,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; RabbuniCLI/1.0)"},
+        ) as client:
+            resp = client.get("https://html.duckduckgo.com/html/", params={"q": q})
+            resp.raise_for_status()
+            results = parse_web_search_html(resp.text, max_results=max_results)
+    except httpx.HTTPError as exc:
+        return f"Error searching web for '{q}': {exc}"
+
+    if not results:
+        return f"No web results found for '{q}'."
+    lines = [f"Web search results for '{q}':"]
+    for idx, item in enumerate(results, start=1):
+        lines.append(f"\n{idx}. {item['title']}\n   URL: {item['url']}")
+        if item.get("snippet"):
+            lines.append(f"   {item['snippet']}")
+    return _truncate("\n".join(lines))
+
+
+def tool_load_skill(name: str) -> str:
+    """Load an on-demand Markdown skill from ~/.rabbuni/skills/."""
+    try:
+        content = load_skill(name)
+        return f"Loaded skill '{name}':\n\n{content}"
+    except (ValueError, FileNotFoundError) as exc:
+        available = [s["name"] for s in list_skills()]
+        hint = f" Available: {', '.join(available)}" if available else " No skills installed yet."
+        return f"Error: {exc}{hint}"
+
+
+def format_plan_summary(steps: List[Dict[str, str]]) -> str:
+    valid = {"pending", "in_progress", "done", "failed"}
+    cleaned = []
+    for item in steps:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        status = str(item.get("status") or "pending").strip().lower()
+        if status not in valid:
+            status = "pending"
+        if title:
+            cleaned.append(f"[{status}] {title}")
+    return f"Plan updated ({len(cleaned)} steps): " + "; ".join(cleaned[:4]) if cleaned else "Plan cleared."
+
+
 def build_default_tools() -> Dict[str, ToolSpec]:
     """Return the default registry of local tools available to the agent."""
     specs = [
@@ -733,6 +851,38 @@ def build_default_tools() -> Dict[str, ToolSpec]:
                     "url": {"type": "string", "description": "Full http:// or https:// URL."},
                 },
                 "required": ["url"],
+            },
+        ),
+        ToolSpec(
+            name="web_search",
+            description="Search the live web and return titles, URLs, and snippets (no API key needed).",
+            category="web",
+            requires_approval=False,
+            func=tool_web_search,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query text."},
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum results to return (default 5, max 10).",
+                    },
+                },
+                "required": ["query"],
+            },
+        ),
+        ToolSpec(
+            name="load_skill",
+            description="Load specialized on-demand instructions from ~/.rabbuni/skills/<name>.md.",
+            category="memory",
+            requires_approval=False,
+            func=tool_load_skill,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Skill name (without .md extension)."},
+                },
+                "required": ["name"],
             },
         ),
     ]

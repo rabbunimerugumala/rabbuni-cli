@@ -36,24 +36,35 @@ from .config import (
 from .memory import (
     append_memory,
     clear_memory,
+    create_skill_template,
+    init_project_rules,
     list_sessions,
+    list_skills,
     load_memory,
+    load_project_rules,
     load_session,
     save_session,
 )
 from .ollama_client import OllamaClient, OllamaError, find_ollama_binary
-from .ui import TerminalUI, copy_to_clipboard
+from .ui import TerminalUI, copy_to_clipboard, extract_last_code_block
 
 SLASH_COMMANDS = {
     "/help": "Show commands & shortcuts table",
     "/models": "List available models (Ollama or active API)",
     "/model": "Switch active model: /model <name>",
     "/provider": "Switch backend: ollama | google | openai_compat",
+    "/url": "View or set custom API base URL live",
     "/key": "Set/view/clear API key securely (hidden input)",
     "/start": "Start local Ollama server",
     "/tools": "Show available agent tools",
+    "/plan": "Show the current task checklist",
+    "/skills": "List reusable on-demand skills",
+    "/skill": "Load or create skill: /skill <name|new <name>>",
+    "/init": "Create a starter RABBUNI.md rules file in this folder",
+    "/compact": "Summarize older chat turns to free context space",
     "/mode": "Switch approval mode: /mode <ask|auto>",
     "/theme": "Switch theme: ocean | emerald | amber | rose",
+    "/textcolor": "Set output text color: /textcolor <color|reset>",
     "/memory": "Manage MEMORY.md: /memory [add <text>|clear]",
     "/save": "Save current session: /save [name]",
     "/load": "Load saved session: /load <name>",
@@ -62,9 +73,10 @@ SLASH_COMMANDS = {
     "/undo": "Undo the last user/assistant turn",
     "/retry": "Re-run the last prompt",
     "/diff": "Show git status and diff summary",
+    "/update": "Pull the latest Rabbuni CLI updates from GitHub",
     "/setup": "Run interactive first-time setup wizard",
     "/status": "Show session & system status table",
-    "/copy": "Copy last assistant response",
+    "/copy": "Copy last answer or code: /copy [code]",
     "/clear": "Clear conversation context",
     "/exit": "Exit Rabbuni CLI",
 }
@@ -585,6 +597,7 @@ def _handle_slash_command(
             if config.effective_api_key()
             else "(not set)"
         )
+        _, rules_path = load_project_rules()
         rows = [
             ("Provider", f"[bold {t.primary}]{config.provider}[/]"),
             ("Model", f"[bold {t.secondary}]{config.model}[/]"),
@@ -592,6 +605,9 @@ def _handle_slash_command(
             ("URL", endpoint or "—"),
             ("API key", key_display if config.is_remote_api() else "not needed"),
             ("Mode / Theme", f"{config.mode} / {config.theme}"),
+            ("Text color", config.text_color or f"theme default ({config.get_theme().text})"),
+            ("Project rules", str(rules_path) if rules_path else "none (/init to create)"),
+            ("Active skills", ", ".join(agent.active_skills) if agent.active_skills else "none (/skills)"),
             ("Turns / Tools", f"{agent.stats.turns} turns · {agent.stats.tool_calls} tool calls"),
             ("Context (est.)", f"~{est:,} / {config.num_ctx:,} tokens"),
             ("Last speed", f"{agent.stats.last_tok_per_sec:.1f} tok/s ({agent.stats.last_elapsed:.1f}s)"),
@@ -602,7 +618,117 @@ def _handle_slash_command(
         ui.print_status_table(rows)
         return True
 
+    if cmd == "/url":
+        if not arg:
+            current = config.effective_api_url() or config.ollama_url
+            ui.print_info(f"Active URL ([bold]{config.provider}[/bold]): [bold]{current}[/bold]")
+            ui.print_info("Usage: /url https://your-endpoint/v1")
+            return True
+        config.api_base_url = arg.rstrip("/")
+        config.save()
+        agent.client = _build_client(config)
+        ui.print_success(f"Updated API base URL to [bold]{config.api_base_url}[/bold].")
+        return True
+
+    if cmd == "/textcolor":
+        if not arg:
+            shown = config.text_color or f"theme default ({config.get_theme().text})"
+            ui.print_info(f"Output text color: [bold]{shown}[/bold]. Usage: /textcolor <cyan|#A7F3D0|reset>")
+            return True
+        if arg.lower() == "reset":
+            config.text_color = ""
+            config.save()
+            ui.apply_theme()
+            ui.print_success(f"Reset output text color to theme default ([bold]{config.get_theme().text}[/bold]).")
+            return True
+        config.text_color = arg.strip()
+        config.save()
+        ui.apply_theme()
+        ui.print_success(f"Output text color set to [bold]{config.text_color}[/bold].")
+        return True
+
+    if cmd == "/plan":
+        ui.print_plan(agent.plan)
+        return True
+
+    if cmd == "/skills":
+        ui.print_skills_table(list_skills())
+        return True
+
+    if cmd == "/skill":
+        if not arg:
+            ui.print_skills_table(list_skills())
+            return True
+        if arg.startswith("new "):
+            name = arg[4:].strip()
+            try:
+                path = create_skill_template(name)
+                ui.print_success(f"Created skill template at [bold]{path}[/bold].")
+            except ValueError as exc:
+                ui.print_warning(str(exc))
+            return True
+        try:
+            agent.load_skill_into_session(arg)
+            ui.print_success(f"Loaded skill [bold]{arg}[/bold] into this session.")
+        except (ValueError, FileNotFoundError) as exc:
+            ui.print_warning(str(exc))
+        return True
+
+    if cmd == "/init":
+        path, created = init_project_rules(Path.cwd())
+        if created:
+            ui.print_success(f"Created project rules file: [bold]{path}[/bold].")
+        else:
+            ui.print_info(f"[bold]{path}[/bold] already exists — edit it to customize rules for this project.")
+        return True
+
+    if cmd == "/compact":
+        before, after, used_model = agent.compact_context()
+        if before == after and len(agent.messages) <= 6:
+            ui.print_info(f"Context is already small (~{before:,} tokens). Nothing to compact.")
+        else:
+            method = "model summary" if used_model else "quick digest"
+            ui.print_success(
+                f"Compacted context via {method}: ~{before:,} → ~{after:,} tokens."
+            )
+        return True
+
+    if cmd == "/update":
+        repo_dir = Path(__file__).resolve().parents[2]
+        if not (repo_dir / ".git").exists():
+            ui.print_warning(
+                "Installed from non-git source. Update with: "
+                "[bold]pip install --upgrade git+https://github.com/rabbunimerugumala/rabbuni-cli.git[/bold]"
+            )
+            return True
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_dir), "pull", "--ff-only"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+                errors="replace",
+            )
+            out = (proc.stdout or proc.stderr or "").strip()
+            if proc.returncode == 0:
+                ui.print_success(out or "Already up to date.")
+            else:
+                ui.print_warning(out or "Update failed — check local git changes.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            ui.print_warning(f"Could not run update: {exc}")
+        return True
+
     if cmd == "/copy":
+        if arg.lower() == "code":
+            code = extract_last_code_block(agent.stats.last_response)
+            if not code:
+                ui.print_warning("No fenced code block found in the last response.")
+            elif copy_to_clipboard(code):
+                ui.print_success(f"Copied last code block ({len(code.splitlines())} lines) to clipboard.")
+            else:
+                ui.print_warning("Clipboard utility unavailable.")
+            return True
         if copy_to_clipboard(agent.stats.last_response):
             ui.print_success("Copied last response to clipboard.")
         else:
@@ -837,6 +963,7 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             ("temperature", str(config.temperature)),
             ("max_steps", str(config.max_steps)),
             ("theme", config.theme),
+            ("text_color", config.text_color or f"(theme default: {config.get_theme().text})"),
             ("mode", config.mode),
             ("show_thinking", str(config.show_thinking)),
             ("owner_name", config.owner_name),
@@ -856,6 +983,8 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             config.api_key = "" if val.lower() == "clear" else val
         elif key == "theme" and val in THEMES:
             config.theme = val
+        elif key == "text_color":
+            config.text_color = "" if val.lower() == "reset" else val
         elif key == "mode" and val in ("ask", "auto"):
             config.mode = val
         elif key == "num_ctx":

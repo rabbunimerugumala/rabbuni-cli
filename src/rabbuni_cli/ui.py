@@ -511,11 +511,18 @@ class TerminalUI:
             ("/models", "List available models (local Ollama or active API)"),
             ("/model <name>", "Switch the active model"),
             ("/provider [name]", "Switch backend: ollama | google | openai_compat"),
+            ("/url [base_url]", "View or set custom API base URL live"),
             ("/key [clear]", "Set, view (masked), or clear your API key securely"),
             ("/start", "Start the local Ollama server if it is offline"),
             ("/tools", "Show all agent tools and approval rules"),
+            ("/plan", "Show the current live task checklist"),
+            ("/skills", "List reusable on-demand Markdown skills"),
+            ("/skill <name|new <n>>", "Load a skill or create a new template"),
+            ("/init", "Create starter RABBUNI.md project rules here"),
+            ("/compact", "Summarize older turns to free context space"),
             ("/mode <ask|auto>", "Toggle confirmation prompts (ask or auto-approve)"),
             ("/theme <name>", "Switch color theme: ocean, emerald, amber, rose"),
+            ("/textcolor <color|reset>", "Customize output body text color"),
             ("/memory [add <text>|clear]", "View, add to, or clear personal MEMORY.md"),
             ("/save [name]", "Save the current conversation session"),
             ("/load <name>", "Load a previously saved session"),
@@ -524,9 +531,10 @@ class TerminalUI:
             ("/undo", "Remove the last turn from conversation history"),
             ("/retry", "Re-run your last prompt (great after /model switch)"),
             ("/diff", "Show git status and diff summary for current repo"),
+            ("/update", "Pull the latest Rabbuni CLI updates from GitHub"),
             ("/setup", "Run the interactive setup wizard"),
             ("/status", "Show session stats, model, context, and system info"),
-            ("/copy", "Copy the last assistant response to clipboard"),
+            ("/copy [code]", "Copy the last response (or only last code block)"),
             ("/clear", "Clear current conversation messages"),
             ("/exit", "Exit Rabbuni CLI (also Ctrl+D or 'quit')"),
             ("@path/to/file", "Attach a file's contents directly inside your prompt"),
@@ -723,6 +731,72 @@ class TerminalUI:
         self.console.print(table)
         self.console.print()
 
+    def print_plan(self, steps: List[Dict[str, str]]) -> None:
+        """Render a live colored task checklist inside the terminal."""
+        t = self.theme
+        if not steps:
+            self.print_info("No active plan right now.")
+            return
+        glyphs = {
+            "done": ("✓", t.success),
+            "in_progress": ("▸", t.primary),
+            "pending": ("○", t.muted),
+            "failed": ("✗", t.error),
+        }
+        lines = Text()
+        for idx, item in enumerate(steps):
+            if idx:
+                lines.append("\n")
+            status = str(item.get("status") or "pending").lower()
+            title = str(item.get("title") or "").strip()
+            icon, color = glyphs.get(status, ("○", t.muted))
+            lines.append(f" {icon} ", style=f"bold {color}")
+            style = t.text if status == "in_progress" else (t.muted if status == "done" else t.toolbar_fg)
+            lines.append(title, style=f"bold {style}" if status == "in_progress" else style)
+        done_count = sum(1 for s in steps if str(s.get("status") or "").lower() == "done")
+        self.console.print(
+            Panel(
+                lines,
+                title=f"[bold {t.primary}]Plan[/] [dim]({done_count}/{len(steps)} done)[/dim]",
+                title_align="left",
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+    def print_skills_table(self, skills: List[Dict[str, str]]) -> None:
+        t = self.theme
+        if not skills:
+            self.print_info("No skills found. Create one with: [bold]/skill new <name>[/bold]")
+            return
+        if self.is_mobile:
+            lines = Text()
+            for idx, s in enumerate(skills):
+                if idx:
+                    lines.append("\n")
+                lines.append(s["name"], style=f"bold {t.primary}")
+                if s.get("summary"):
+                    lines.append(f"\n  {s['summary']}", style=t.muted)
+            self.console.print(
+                Panel(lines, title=f"[bold {t.primary}]Skills[/]", border_style=t.border, box=box.ROUNDED, padding=(0, 1))
+            )
+            self.console.print()
+            return
+
+        table = Table(
+            title=f"[bold {t.primary}]Installed Skills[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+        )
+        table.add_column("Skill", style=f"bold {t.primary}", no_wrap=True)
+        table.add_column("Summary", style=t.text, overflow="fold")
+        for s in skills:
+            table.add_row(s["name"], s.get("summary") or "—")
+        self.console.print(table)
+        self.console.print()
+
     def ask_approval(self, tool_name: str, summary: str) -> str:
         """Ask user: 'y' allow once, 'a' always allow for session, 'n' deny."""
         t = self.theme
@@ -775,6 +849,16 @@ def copy_to_clipboard(text: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return False
+
+
+def extract_last_code_block(markdown_text: str) -> str:
+    """Return the contents of the last fenced Markdown code block, or empty string."""
+    import re
+
+    if not markdown_text:
+        return ""
+    matches = re.findall(r"```[^\n`]*\r?\n(.*?)```", markdown_text, flags=re.DOTALL)
+    return matches[-1].rstrip() if matches else ""
 
 
 def _short_val(value: Any, limit: int = 56) -> str:
