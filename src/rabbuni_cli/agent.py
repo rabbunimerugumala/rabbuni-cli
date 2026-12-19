@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from rich.live import Live
-from rich.spinner import Spinner
 from rich.text import Text
 
 from .config import Config
@@ -24,7 +23,7 @@ from .tools import (
     preview_tool_diff,
     summarize_result,
 )
-from .ui import TerminalUI, pick_thinking_phrase
+from .ui import AnimatedThinkingLoader, TerminalUI, pick_thinking_phrase
 
 FILE_MENTION_RE = re.compile(r"(?<![\w/\\])@([A-Za-z0-9_.\-/\\]+)")
 MAX_MENTION_BYTES = 32_000
@@ -554,35 +553,13 @@ class RabbuniAgent:
             return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
 
         t = self.ui.theme
-        interval = 2.2
-
-        class _RotatingThinking:
-            def __init__(self, initial: str, *, italic: bool = False):
-                self.phrase = initial
-                self.italic = italic
-                self.last_swap = time.monotonic()
-                self.spinner = Spinner(
-                    "dots",
-                    text=Text(""),
-                    style=t.secondary if italic else t.primary,
-                )
-
-            def set_italic(self, italic: bool) -> None:
-                self.italic = italic
-                self.spinner.style = t.secondary if italic else t.primary
-
-            def __rich_console__(self, console, options):
-                now = time.monotonic()
-                if now - self.last_swap >= interval:
-                    self.phrase = pick_thinking_phrase(exclude=self.phrase)
-                    self.last_swap = now
-                suffix = "" if (console.width or 80) < 52 else f" ({model_name})"
-                text_style = f"italic {t.muted}" if self.italic else t.muted
-                self.spinner.text = Text(f" {self.phrase}{suffix}", style=text_style)
-                yield self.spinner
-
-        model_name = self.config.model
-        thinking_view = _RotatingThinking(pick_thinking_phrase())
+        model_label = f"{self.config.provider}:{self.config.model}"
+        thinking_view = AnimatedThinkingLoader(
+            t,
+            model_label=model_label,
+            initial_phrase=pick_thinking_phrase(),
+            interval=2.2,
+        )
 
         initial_renderable: Any = (
             self.ui.render_turn_card(
@@ -605,7 +582,7 @@ class RabbuniAgent:
                 if chunk.thinking:
                     thinking_parts.append(chunk.thinking)
                     if not header_shown:
-                        thinking_view.set_italic(True)
+                        thinking_view.set_reasoning(True)
                 if chunk.content:
                     content_parts.append(chunk.content)
                     header_shown = True

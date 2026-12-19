@@ -63,6 +63,102 @@ def pick_thinking_phrase(exclude: Optional[str] = None) -> str:
     return random.choice(pool)
 
 
+class AnimatedThinkingLoader:
+    """Smooth theme-colored spinner + shimmering phrase + bouncing gradient bar + live timer."""
+
+    _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(
+        self,
+        theme: Theme,
+        *,
+        model_label: str = "",
+        initial_phrase: Optional[str] = None,
+        interval: float = 2.2,
+    ) -> None:
+        import time
+
+        self._time = time
+        self.theme = theme
+        self.model_label = model_label
+        self.phrase = initial_phrase or pick_thinking_phrase()
+        self.interval = interval
+        self.reasoning = False
+        self.started_at = time.monotonic()
+        self.last_swap = self.started_at
+
+    def set_reasoning(self, active: bool) -> None:
+        self.reasoning = active
+
+    def render_frame(self, width: int, now: Optional[float] = None) -> Text:
+        t = self.theme
+        ts = now if now is not None else self._time.monotonic()
+        elapsed = max(0.0, ts - self.started_at)
+
+        if ts - self.last_swap >= self.interval:
+            self.phrase = pick_thinking_phrase(exclude=self.phrase)
+            self.last_swap = ts
+
+        frame_idx = int(elapsed * 10) % len(self._FRAMES)
+        spinner_colors = (t.primary, t.secondary, t.success)
+        spinner_color = spinner_colors[(frame_idx // 3) % len(spinner_colors)]
+        spinner_char = self._FRAMES[frame_idx]
+
+        # Line 1: colorful spinner + traveling shimmer over the funny phrase + live elapsed timer
+        line1 = Text()
+        line1.append(f"{spinner_char} ", style=f"bold {spinner_color}")
+
+        phrase = self.phrase
+        plen = max(1, len(phrase))
+        wave_pos = (elapsed * 16.0) % (plen + 10) - 5
+        for idx, ch in enumerate(phrase):
+            dist = abs(idx - wave_pos)
+            if dist < 1.5:
+                style = f"bold {t.primary}"
+            elif dist < 3.2:
+                style = f"bold {t.secondary}"
+            elif dist < 5.0:
+                style = t.success if self.reasoning else t.text
+            else:
+                style = f"italic {t.muted}" if self.reasoning else t.muted
+            line1.append(ch, style=style)
+
+        line1.append(f"  {elapsed:.1f}s", style=f"bold {t.success}")
+
+        # Line 2: bouncing gradient progress bar + state badge
+        is_narrow = width < 52
+        bar_len = 16 if is_narrow else min(28, max(18, width // 3))
+        travel = max(1, bar_len - 6)
+        cycle = (elapsed * 14.0) % (travel * 2)
+        head = int(cycle if cycle <= travel else (travel * 2 - cycle))
+
+        line2 = Text()
+        for pos in range(bar_len):
+            rel = pos - head
+            if 0 <= rel <= 5:
+                if rel in (2, 3):
+                    line2.append("━", style=f"bold {t.primary}")
+                elif rel in (1, 4):
+                    line2.append("━", style=f"bold {t.secondary}")
+                else:
+                    line2.append("╸", style=f"bold {t.success}")
+            else:
+                line2.append("─", style=t.border)
+
+        if is_narrow:
+            short_stage = "reasoning…" if self.reasoning else "thinking…"
+            line2.append(f"  {short_stage}", style=t.muted)
+        else:
+            stage = "reasoning…" if self.reasoning else "waiting for response…"
+            extra = f"  {self.model_label} · {stage}" if self.model_label else f"  {stage}"
+            line2.append(extra, style=t.muted)
+
+        return Text.assemble(line1, "\n", line2)
+
+    def __rich_console__(self, console, options):
+        yield self.render_frame(console.width or 80)
+
+
 def build_rich_theme(t: Theme) -> RichTheme:
     """Build a dark-mode Rich theme so answers, headings, code, and tables follow the active palette."""
     return RichTheme(

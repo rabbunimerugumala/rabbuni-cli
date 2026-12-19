@@ -175,3 +175,27 @@ def test_thinking_phrases_are_unique_and_non_repeating() -> None:
     first = pick_thinking_phrase()
     second = pick_thinking_phrase(exclude=first)
     assert first != second
+
+
+def test_animated_thinking_loader_renders_bar_timer_and_rotates() -> None:
+    from rabbuni_cli.ui import AnimatedThinkingLoader
+
+    cfg = Config(theme="rose")
+    loader = AnimatedThinkingLoader(
+        cfg.get_theme(),
+        model_label="ollama:qwen2.5:7b",
+        initial_phrase="Teaching electrons to think…",
+        interval=2.0,
+    )
+    frame1 = loader.render_frame(width=80, now=loader.started_at + 0.5).plain
+    assert "Teaching electrons to think…" in frame1
+    assert "0.5s" in frame1
+    assert "━" in frame1
+    assert "waiting for response…" in frame1
+
+    loader.set_reasoning(True)
+    frame2 = loader.render_frame(width=40, now=loader.started_at + 2.6).plain
+    assert "2.6s" in frame2
+    assert "reasoning…" in frame2
+    assert "Teaching electrons to think…" not in frame2
+    assert "ollama:qwen2.5:7b" not in frame2
