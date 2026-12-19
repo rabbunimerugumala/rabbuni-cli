@@ -20,6 +20,7 @@ from rich.theme import Theme as RichTheme
 
 from . import __app_name__, __owner__, __version__
 from .config import Config, Theme
+from .daily import BibleVerse, format_datetime_line, get_daily_verse, get_time_greeting
 from .ollama_client import ModelInfo
 
 # Iconic Unicode block emblem mirroring assets/icon.png (> R _ + ✦)
@@ -736,6 +737,46 @@ class TerminalUI:
             )
         )
 
+    def print_daily_greeting(
+        self,
+        *,
+        verse: Optional[BibleVerse] = None,
+        randomize: bool = False,
+        now=None,
+    ) -> None:
+        """Render a warm time-aware greeting, live date/time, wish, and daily Bible verse."""
+        t = self.theme
+        headline, wish = get_time_greeting(self.config.owner_name, now=now)
+        dt_line = format_datetime_line(now=now)
+        chosen = verse or get_daily_verse(now=now, randomize=randomize)
+
+        body = Text()
+        body.append("✦ ", style=f"bold {t.success}")
+        body.append(headline, style=f"bold {t.primary}")
+        body.append(f"\n{dt_line}", style=t.muted)
+        body.append(f"\n\n{wish}", style=t.text)
+        body.append(f'\n\n"{chosen.text}"', style=f"italic {t.toolbar_fg}")
+        body.append(f"\n— {chosen.reference}", style=f"bold {t.secondary}")
+
+        if self.is_mobile:
+            rule_w = max(18, self._live_width() - 1)
+            self.console.print(body)
+            self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
+            self.console.print()
+            return
+
+        self.console.print(
+            Panel(
+                body,
+                title=f"[bold {t.success}]✦[/] [bold {t.secondary}]Daily Blessing & Verse[/]",
+                title_align="left",
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(0, 2),
+            )
+        )
+        self.console.print()
+
     def print_help_table(self) -> None:
         t = self.theme
         rows = [
@@ -756,6 +797,8 @@ class TerminalUI:
             ("/theme <name>", "Switch color theme: ocean, emerald, amber, rose"),
             ("/textcolor <color|reset>", "Customize output body text color"),
             ("/banner", "Redraw startup banner to fit resized terminal"),
+            ("/verse [random]", "Show today's daily Bible verse (or a random one)"),
+            ("/greeting <on|off>", "Toggle the startup greeting & daily verse"),
             ("/memory [add <text>|clear]", "View, add to, or clear personal MEMORY.md"),
             ("/save [name]", "Save the current conversation session"),
             ("/load <name>", "Load a previously saved session"),

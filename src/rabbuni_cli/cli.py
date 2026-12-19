@@ -66,6 +66,8 @@ SLASH_COMMANDS = {
     "/theme": "Switch theme: ocean | emerald | amber | rose",
     "/textcolor": "Set output text color: /textcolor <color|reset>",
     "/banner": "Redraw the startup banner to fit current window size",
+    "/verse": "Show today's daily Bible verse (/verse random for another)",
+    "/greeting": "Toggle startup greeting & verse: /greeting <on|off>",
     "/memory": "Manage MEMORY.md: /memory [add <text>|clear]",
     "/save": "Save current session: /save [name]",
     "/load": "Load saved session: /load <name>",
@@ -634,6 +636,25 @@ def _handle_slash_command(
         ui.print_success(f"Updated API base URL to [bold]{config.api_base_url}[/bold].")
         return True
 
+    if cmd == "/verse":
+        randomize = arg.lower() == "random"
+        ui.print_daily_greeting(randomize=randomize)
+        return True
+
+    if cmd == "/greeting":
+        if arg.lower() in ("on", "true", "yes"):
+            config.show_daily_greeting = True
+            config.save()
+            ui.print_success("Daily greeting & Bible verse turned [bold]ON[/bold].")
+        elif arg.lower() in ("off", "false", "no"):
+            config.show_daily_greeting = False
+            config.save()
+            ui.print_info("Daily greeting & Bible verse turned [bold]OFF[/bold].")
+        else:
+            state = "ON" if config.show_daily_greeting else "OFF"
+            ui.print_info(f"Daily greeting is currently [bold]{state}[/bold]. Usage: /greeting <on|off>")
+        return True
+
     if cmd == "/banner":
         online = agent.client.is_running()
         version = agent.client.get_version() if online else None
@@ -855,6 +876,8 @@ def _run_repl(
         model_count=len(models),
         memory_loaded=bool(load_memory()),
     )
+    if config.show_daily_greeting:
+        ui.print_daily_greeting()
 
     kb = KeyBindings()
 
@@ -1008,6 +1031,7 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             ("text_color", config.text_color or f"(theme default: {config.get_theme().text})"),
             ("mode", config.mode),
             ("show_thinking", str(config.show_thinking)),
+            ("show_daily_greeting", str(config.show_daily_greeting)),
             ("owner_name", config.owner_name),
             ("config_path", str(get_config_path())),
         ]
@@ -1039,6 +1063,8 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
             config.ollama_url = val
         elif key == "owner_name":
             config.owner_name = val
+        elif key == "show_daily_greeting":
+            config.show_daily_greeting = val.lower() in ("1", "true", "yes", "on")
         else:
             ui.print_warning(f"Unknown or invalid setting: {key}={val}")
             return 1
@@ -1047,6 +1073,89 @@ def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -
         ui.print_success(f"Set [bold]{key}[/bold] = [bold]{shown_val}[/bold].")
         return 0
     ui.print_info("Usage: rabbuni config show | rabbuni config set <key> <value>")
+    return 1
+
+
+def _get_windows_startup_shortcut() -> Path:
+    appdata = os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "RabbuniCLI.lnk"
+
+
+def _handle_autostart_subcommand(args: List[str], ui: TerminalUI) -> int:
+    """Enable, disable, or check automatic launch of Rabbuni CLI on laptop sign-in."""
+    action = args[0].lower() if args else "status"
+    if os.name != "nt":
+        ui.print_info(
+            "Automatic shortcut setup is built for Windows. On macOS/Linux, add `rabbuni` "
+            "to your Login Items or `~/.config/autostart/rabbuni-cli.desktop`."
+        )
+        return 0
+
+    shortcut_path = _get_windows_startup_shortcut()
+    if action == "status":
+        if shortcut_path.exists():
+            ui.print_success(f"Auto-start is [bold]ON[/bold] ({shortcut_path}).")
+        else:
+            ui.print_info("Auto-start is [bold]OFF[/bold]. Enable it with: [bold]rabbuni autostart on[/bold]")
+        return 0
+
+    if action == "off":
+        if shortcut_path.exists():
+            try:
+                shortcut_path.unlink()
+                ui.print_success("Auto-start turned [bold]OFF[/bold] (removed Startup shortcut).")
+                return 0
+            except OSError as exc:
+                ui.print_error(f"Could not remove shortcut: {exc}")
+                return 1
+        ui.print_info("Auto-start is already OFF.")
+        return 0
+
+    if action == "on":
+        shortcut_path.parent.mkdir(parents=True, exist_ok=True)
+        wt_exe = shutil.which("wt")
+        icon_path = Path(__file__).resolve().parents[2] / "assets" / "icon.ico"
+        rabbuni_cmd = shutil.which("rabbuni") or "rabbuni"
+        if wt_exe:
+            target = wt_exe
+            shortcut_args = f'cmd /k "{rabbuni_cmd}"'
+        else:
+            target = "cmd.exe"
+            shortcut_args = f'/k "{rabbuni_cmd}"'
+
+        def _ps_quote(value: str) -> str:
+            return value.replace("'", "''")
+
+        ps_script = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            f"$sc = $ws.CreateShortcut('{_ps_quote(str(shortcut_path))}'); "
+            f"$sc.TargetPath = '{_ps_quote(target)}'; "
+            f"$sc.Arguments = '{_ps_quote(shortcut_args)}'; "
+            f"$sc.WorkingDirectory = '{_ps_quote(str(Path.home()))}'; "
+            "$sc.Description = 'Rabbuni CLI — Daily greeting, verse & personal terminal assistant'; "
+            + (f"$sc.IconLocation = '{_ps_quote(str(icon_path))}'; " if icon_path.exists() else "")
+            + "$sc.Save()"
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if proc.returncode == 0 and shortcut_path.exists():
+            launcher = "Windows Terminal" if wt_exe else "Command Prompt"
+            ui.print_success(
+                f"Auto-start turned [bold]ON[/bold]! Rabbuni CLI will open in {launcher} "
+                f"every time you sign in.\n  Shortcut: {shortcut_path}"
+            )
+            ui.print_info("To disable anytime: [bold]rabbuni autostart off[/bold]")
+            return 0
+        ui.print_error(f"Could not create Startup shortcut: {proc.stderr.strip() or proc.stdout.strip()}")
+        return 1
+
+    ui.print_info("Usage: rabbuni autostart <on|off|status>")
     return 1
 
 
@@ -1063,6 +1172,11 @@ def main(argv: Optional[List[str]] = None) -> None:
         raise SystemExit(_run_doctor(config, client, ui))
     if raw_args and raw_args[0] == "setup":
         raise SystemExit(_run_setup_wizard(config, client, ui))
+    if raw_args and raw_args[0] == "greeting":
+        ui.print_daily_greeting(randomize=("random" in raw_args[1:]))
+        raise SystemExit(0)
+    if raw_args and raw_args[0] == "autostart":
+        raise SystemExit(_handle_autostart_subcommand(raw_args[1:], ui))
     if raw_args and raw_args[0] == "models":
         _select_best_model(config, client)
         ui.print_models_table(client.list_models(include_disk_fallback=not config.is_remote_api()), config.model)
