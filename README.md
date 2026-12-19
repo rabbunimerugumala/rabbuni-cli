@@ -31,7 +31,7 @@ Created by **Rabbuni Merugumala** · Commands: `rabbuni` / `rcli`
 | **4 Dark-Mode Color Themes** | `ocean` (default), `emerald`, `amber`, and `rose` — themes answers, headings, inline code, code blocks, tables, prompt input, and autocomplete menu live with `/theme <name>`. |
 | **Interactive Setup Wizard** | Anyone can run `rabbuni setup` to configure their name, backend provider, API key (if used), model, theme, context size, and approval mode in 15 seconds. |
 | **Safe Editing with Diffs** | Colorized unified diffs before `write_file` / `edit_file`, plus `[y] yes · [a] always (session) · [N] no` prompts (or `/mode auto`). |
-| **8 Local Agent Tools** | `list_dir`, `read_file`, `search_files`, `write_file`, `edit_file`, `run_command`, `save_memory`, `system_info`. |
+| **14 Local Automation & Control Tools** | Files (`list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`, `manage_file`), laptop control (`run_command`, `open_app_or_url`, `clipboard`, `list_processes`, `get_system_health`, `system_info`), web (`fetch_url`), and `save_memory`. |
 | **Power Workflow Commands** | `/provider`, `/key`, `/export` to Markdown, `/undo`, `/retry`, `/diff`, `/save`, `/load`, `/sessions`, `/copy`, `/memory`. |
 | **@file Mentions & Pipes** | Attach files inline with `@path/to/file`, run one-shot commands, or pipe stdin from CMD/PowerShell/Bash. |
 | **Cross-Platform Installers** | One-command setup scripts for Windows (`install.ps1` + Desktop shortcut icon) and macOS/Linux (`install.sh`). |
@@ -257,7 +257,7 @@ Every response card (`✦ rabbuni`), prompt input line, divider rule, bottom sta
 | `/provider [name]` | View or switch backend (`ollama`, `google`, `openai_compat`) |
 | `/key [clear]` | View (masked), enter (hidden input), or clear your API key |
 | `/start` | Launch local `ollama serve` in the background |
-| `/tools` | Show all 8 tools and approval state |
+| `/tools` | Show all 14 tools and approval state |
 | `/mode <ask\|auto>` | Toggle approval prompts vs auto-approve |
 | `/theme <name>` | Switch color theme (`ocean`, `emerald`, `amber`, `rose`) |
 | `/memory [add <text>\|clear]` | View, append, or clear personal `~/.rabbuni/MEMORY.md` |
@@ -320,7 +320,7 @@ rabbuni-cli/
 │   ├── config.py              # Config, provider presets, masked keys & 4 color themes
 │   ├── ollama_client.py       # Resilient httpx Ollama client + disk scan + /start
 │   ├── api_client.py          # SSE streaming client for Google AI Studio & OpenAI-compat APIs
-│   ├── tools.py               # 8 safe local tools + diff preview
+│   ├── tools.py               # 14 local file, laptop control, web & automation tools + diffs
 │   ├── memory.py              # MEMORY.md & session persistence
 │   ├── agent.py               # Multi-provider tool-calling loop, @file, /undo, /export
 │   ├── ui.py                  # Rich banner, Markdown, code blocks, tables & diffs

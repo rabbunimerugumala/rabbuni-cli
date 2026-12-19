@@ -6,12 +6,18 @@ import difflib
 import os
 import platform
 import re
+import shutil
+import socket
 import subprocess
 import sys
+import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+import httpx
 
 from .memory import append_memory
 
@@ -269,6 +275,234 @@ def tool_system_info() -> str:
     )
 
 
+def tool_manage_file(action: str, path: str, destination: str = "") -> str:
+    """Create folder, copy, move/rename, or delete a file or directory."""
+    act = action.strip().lower()
+    src = _resolve_path(path)
+
+    if act == "mkdir":
+        try:
+            src.mkdir(parents=True, exist_ok=True)
+            return f"Created directory {src}."
+        except OSError as exc:
+            return f"Error creating directory {src}: {exc}"
+
+    if not src.exists():
+        return f"Error: Path not found: {src}"
+
+    if act == "delete":
+        try:
+            if src.is_dir():
+                shutil.rmtree(src)
+                return f"Deleted directory {src}."
+            src.unlink()
+            return f"Deleted file {src}."
+        except OSError as exc:
+            return f"Error deleting {src}: {exc}"
+
+    if act in ("copy", "move", "rename"):
+        if not destination.strip():
+            return f"Error: 'destination' is required for '{act}'."
+        dst = _resolve_path(destination)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if act == "copy":
+                if src.is_dir():
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(src, dst)
+                return f"Copied {src} -> {dst}."
+            shutil.move(str(src), str(dst))
+            return f"Moved {src} -> {dst}."
+        except OSError as exc:
+            return f"Error during '{act}': {exc}"
+
+    return "Error: Unsupported action. Use one of: mkdir, copy, move, rename, delete."
+
+
+def tool_open_app_or_url(target: str) -> str:
+    """Open a website URL, file/folder, or desktop application on the user's machine."""
+    raw = target.strip()
+    if not raw:
+        return "Error: Target cannot be empty."
+
+    if raw.startswith(("http://", "https://")):
+        ok = webbrowser.open(raw)
+        return f"Opened URL {raw}." if ok else f"Error: Could not open URL {raw}."
+
+    candidate = Path(raw).expanduser()
+    resolved = candidate if candidate.is_absolute() else (Path.cwd() / candidate)
+    try:
+        if resolved.exists():
+            if os.name == "nt":
+                os.startfile(str(resolved))  # type: ignore[attr-defined]
+            elif platform.system() == "Darwin":
+                subprocess.Popen(["open", str(resolved)])
+            else:
+                subprocess.Popen(["xdg-open", str(resolved)])
+            return f"Opened {resolved}."
+
+        if os.name == "nt":
+            subprocess.Popen(
+                ["cmd", "/c", "start", "", raw],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", "-a", raw])
+        else:
+            subprocess.Popen([raw], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Launched '{raw}'."
+    except OSError as exc:
+        return f"Error launching '{raw}': {exc}"
+
+
+def tool_clipboard(action: str = "read", text: str = "") -> str:
+    """Read from or write to the operating system clipboard."""
+    act = action.strip().lower()
+    try:
+        if act == "read":
+            if shutil.which("powershell"):
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                )
+                return _truncate(proc.stdout.rstrip() or "(clipboard is empty)")
+            if shutil.which("pbpaste"):
+                proc = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=5)
+                return _truncate(proc.stdout or "(clipboard is empty)")
+            if shutil.which("xclip"):
+                proc = subprocess.run(
+                    ["xclip", "-selection", "clipboard", "-o"], capture_output=True, text=True, timeout=5
+                )
+                return _truncate(proc.stdout or "(clipboard is empty)")
+            return "Error: No clipboard utility found."
+
+        if act == "write":
+            if shutil.which("powershell"):
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+                    input=text, text=True, encoding="utf-8", capture_output=True, timeout=5,
+                )
+                return f"Copied {len(text)} chars to clipboard." if proc.returncode == 0 else "Error writing clipboard."
+            if shutil.which("pbcopy"):
+                subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=5)
+                return f"Copied {len(text)} chars to clipboard."
+            if shutil.which("xclip"):
+                subprocess.run(["xclip", "-selection", "clipboard"], input=text, text=True, check=True, timeout=5)
+                return f"Copied {len(text)} chars to clipboard."
+            return "Error: No clipboard utility found."
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error accessing clipboard: {exc}"
+
+    return "Error: action must be 'read' or 'write'."
+
+
+def tool_list_processes(limit: int = 15) -> str:
+    """List top running processes sorted by memory usage."""
+    count = max(1, min(int(limit), 50))
+    try:
+        if os.name == "nt":
+            cmd = (
+                f"Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First {count} "
+                "Id,ProcessName,@{Name='RAM_MB';Expression={[math]::Round($_.WorkingSet64/1MB,1)}} "
+                "| Format-Table -AutoSize | Out-String -Width 120"
+            )
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", cmd],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            )
+        else:
+            proc = subprocess.run(
+                ["ps", "-eo", "pid,comm,%mem,%cpu", "--sort=-%mem"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            )
+        out = proc.stdout.strip()
+        if not out:
+            return f"Error: {proc.stderr.strip() or 'No process data returned.'}"
+        lines = out.splitlines()
+        return _truncate("\n".join(lines[: count + 3]))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Error listing processes: {exc}"
+
+
+def tool_get_system_health() -> str:
+    """Report disk usage, hostname, local IP, CPU count, and OS summary."""
+    cwd_anchor = Path.cwd().anchor or str(Path.cwd())
+    disk = shutil.disk_usage(cwd_anchor)
+    total_gb = disk.total / (1024 ** 3)
+    used_gb = disk.used / (1024 ** 3)
+    free_gb = disk.free / (1024 ** 3)
+    pct_used = (disk.used / disk.total * 100) if disk.total else 0.0
+
+    hostname = socket.gethostname()
+    try:
+        local_ip = socket.gethostbyname(hostname)
+    except OSError:
+        local_ip = "unknown"
+
+    lines = [
+        f"Hostname: {hostname}",
+        f"Local IP: {local_ip}",
+        f"OS: {platform.system()} {platform.release()} ({platform.machine()})",
+        f"CPU cores: {os.cpu_count() or 'unknown'}",
+        f"Disk ({cwd_anchor}): {used_gb:.1f} / {total_gb:.1f} GB used ({pct_used:.1f}%), {free_gb:.1f} GB free",
+        f"Working directory: {Path.cwd()}",
+        f"Local time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+    ]
+    return "\n".join(lines)
+
+
+class _TextExtractor(HTMLParser):
+    """Minimal HTML-to-text converter using Python stdlib only."""
+
+    _SKIP_TAGS = {"script", "style", "noscript", "svg"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self.parts: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:  # noqa: ARG002
+        if tag.lower() in self._SKIP_TAGS:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif tag.lower() in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            cleaned = data.strip()
+            if cleaned:
+                self.parts.append(cleaned + " ")
+
+
+def tool_fetch_url(url: str) -> str:
+    """Fetch readable text from an http/https URL (docs, GitHub READMEs, web pages)."""
+    target = url.strip()
+    if not target.startswith(("http://", "https://")):
+        return "Error: URL must start with http:// or https://"
+    try:
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers={"User-Agent": "RabbuniCLI/1.0"}) as client:
+            resp = client.get(target)
+            resp.raise_for_status()
+            ctype = resp.headers.get("content-type", "").lower()
+            body = resp.text
+    except httpx.HTTPError as exc:
+        return f"Error fetching {target}: {exc}"
+
+    if "html" in ctype:
+        parser = _TextExtractor()
+        parser.feed(body)
+        text = re.sub(r"\n{3,}", "\n\n", "".join(parser.parts)).strip()
+    else:
+        text = body.strip()
+    return _truncate(f"URL: {target}\n\n{text}")
+
+
 def build_default_tools() -> Dict[str, ToolSpec]:
     """Return the default registry of local tools available to the agent."""
     specs = [
@@ -411,6 +645,96 @@ def build_default_tools() -> Dict[str, ToolSpec]:
             func=tool_system_info,
             parameters={"type": "object", "properties": {}, "required": []},
         ),
+        ToolSpec(
+            name="manage_file",
+            description="Create a folder, copy, move/rename, or delete a file or directory.",
+            category="filesystem",
+            requires_approval=True,
+            func=tool_manage_file,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "One of: mkdir, copy, move, rename, delete.",
+                    },
+                    "path": {"type": "string", "description": "Source file or folder path."},
+                    "destination": {
+                        "type": "string",
+                        "description": "Target path for copy, move, or rename.",
+                    },
+                },
+                "required": ["action", "path"],
+            },
+        ),
+        ToolSpec(
+            name="open_app_or_url",
+            description="Open a website URL, local file/folder, or desktop app on the laptop.",
+            category="automation",
+            requires_approval=True,
+            func=tool_open_app_or_url,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "URL (https://...), file/folder path, or app name (e.g. notepad, calc, code).",
+                    },
+                },
+                "required": ["target"],
+            },
+        ),
+        ToolSpec(
+            name="clipboard",
+            description="Read from or write text to the operating system clipboard.",
+            category="automation",
+            requires_approval=True,
+            func=tool_clipboard,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "'read' or 'write'."},
+                    "text": {"type": "string", "description": "Text to copy when action is 'write'."},
+                },
+                "required": ["action"],
+            },
+        ),
+        ToolSpec(
+            name="list_processes",
+            description="List top running apps/processes sorted by RAM usage.",
+            category="system",
+            requires_approval=False,
+            func=tool_list_processes,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Number of processes to show (default 15)."},
+                },
+                "required": [],
+            },
+        ),
+        ToolSpec(
+            name="get_system_health",
+            description="Check disk free/used space, CPU core count, hostname, local IP, and OS health.",
+            category="system",
+            requires_approval=False,
+            func=tool_get_system_health,
+            parameters={"type": "object", "properties": {}, "required": []},
+        ),
+        ToolSpec(
+            name="fetch_url",
+            description="Fetch readable text from an http/https webpage, documentation page, or GitHub URL.",
+            category="web",
+            requires_approval=False,
+            func=tool_fetch_url,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Full http:// or https:// URL."},
+                },
+                "required": ["url"],
+            },
+        ),
     ]
     return {spec.name: spec for spec in specs}
 
@@ -440,6 +764,12 @@ def approval_key(name: str, args: Dict[str, Any]) -> str:
         cmd = str(args.get("command", "")).strip()
         first = cmd.split()[0] if cmd.split() else ""
         return f"run_command:{first}"
+    if name == "manage_file":
+        act = str(args.get("action", "")).strip().lower()
+        return f"manage_file:{act}"
+    if name == "clipboard":
+        act = str(args.get("action", "")).strip().lower()
+        return f"clipboard:{act}"
     return name
 
 
