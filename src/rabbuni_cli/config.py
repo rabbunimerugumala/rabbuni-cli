@@ -1,0 +1,173 @@
+"""Configuration, color themes, and local storage paths for Rabbuni CLI."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict
+
+
+APP_DIR_NAME = ".rabbuni"
+
+
+def get_app_dir() -> Path:
+    """Return the persistent user config directory (~/.rabbuni)."""
+    override = os.environ.get("RABBUNI_HOME")
+    base = Path(override).expanduser() if override else Path.home() / APP_DIR_NAME
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def get_sessions_dir() -> Path:
+    """Return directory holding saved conversation sessions."""
+    path = get_app_dir() / "sessions"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_config_path() -> Path:
+    return get_app_dir() / "config.json"
+
+
+def get_history_path() -> Path:
+    return get_app_dir() / "history"
+
+
+def get_memory_path() -> Path:
+    return get_app_dir() / "MEMORY.md"
+
+
+@dataclass(frozen=True)
+class Theme:
+    """Terminal UI color palette."""
+
+    name: str
+    primary: str      # main brand accent
+    secondary: str    # complementary accent
+    success: str      # ok / ready / diff add
+    warning: str      # caution / ask
+    error: str        # fail / diff remove
+    muted: str        # captions / hints / borders
+    border: str       # panel borders
+    code_theme: str   # pygments theme for markdown code blocks
+    toolbar_bg: str   # prompt_toolkit bottom bar bg
+    toolbar_fg: str   # prompt_toolkit bottom bar fg
+
+
+THEMES: Dict[str, Theme] = {
+    "ocean": Theme(
+        name="ocean",
+        primary="#22D3EE",
+        secondary="#818CF8",
+        success="#34D399",
+        warning="#FBBF24",
+        error="#FB7185",
+        muted="#94A3B8",
+        border="#334155",
+        code_theme="monokai",
+        toolbar_bg="#0F172A",
+        toolbar_fg="#CBD5E1",
+    ),
+    "emerald": Theme(
+        name="emerald",
+        primary="#34D399",
+        secondary="#38BDF8",
+        success="#4ADE80",
+        warning="#FACC15",
+        error="#F87171",
+        muted="#94A3B8",
+        border="#1E3A3A",
+        code_theme="github-dark",
+        toolbar_bg="#06281E",
+        toolbar_fg="#D1FAE5",
+    ),
+    "amber": Theme(
+        name="amber",
+        primary="#FBBF24",
+        secondary="#FB923C",
+        success="#4ADE80",
+        warning="#F59E0B",
+        error="#FB7185",
+        muted="#A8A29E",
+        border="#44403C",
+        code_theme="monokai",
+        toolbar_bg="#1C1917",
+        toolbar_fg="#FEF3C7",
+    ),
+    "rose": Theme(
+        name="rose",
+        primary="#FB7185",
+        secondary="#C084FC",
+        success="#34D399",
+        warning="#FBBF24",
+        error="#F43F5E",
+        muted="#94A3B8",
+        border="#3F2D46",
+        code_theme="dracula",
+        toolbar_bg="#1E1426",
+        toolbar_fg="#FFE4E6",
+    ),
+}
+
+
+DEFAULT_SYSTEM_PROMPT = """You are Rabbuni CLI, a personal terminal-first AI engineering assistant created for Rabbuni Merugumala.
+You run locally via Ollama right inside the user's terminal.
+
+Guidelines:
+- Give clear, accurate, direct answers formatted cleanly in Markdown.
+- Use fenced code blocks with language tags (```python, ```powershell, ```bash, etc.) for code.
+- Use clean Markdown tables when comparing options, summarizing data, or listing items.
+- Use your tools proactively whenever inspecting files, searching code, checking system info, or executing requested actions.
+- Never fabricate file contents or command output — call a tool first.
+- Keep shell commands safe and matched to the user's operating system.
+- When editing files, prefer `edit_file` for targeted changes and `write_file` for new files or full rewrites.
+- Be concise, helpful, and practical.
+"""
+
+
+@dataclass
+class Config:
+    """User configuration persisted to ~/.rabbuni/config.json."""
+
+    ollama_url: str = "http://localhost:11434"
+    model: str = "qwen2.5:7b"
+    temperature: float = 0.2
+    num_ctx: int = 16384
+    max_steps: int = 12
+    theme: str = "ocean"
+    mode: str = "ask"  # "ask" (confirm risky tools) or "auto"
+    show_thinking: bool = True
+    owner_name: str = "Rabbuni Merugumala"
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    timeout_seconds: float = 180.0
+    extra_options: Dict[str, object] = field(default_factory=dict)
+
+    def get_theme(self) -> Theme:
+        return THEMES.get(self.theme, THEMES["ocean"])
+
+    def save(self, path: Path | None = None) -> Path:
+        target = path or get_config_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        return target
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> "Config":
+        target = path or get_config_path()
+        if not target.exists():
+            cfg = cls()
+            cfg.save(target)
+            return cfg
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return cls()
+        known_fields = set(cls.__dataclass_fields__.keys())
+        filtered = {k: v for k, v in raw.items() if k in known_fields}
+        if filtered.get("theme") not in THEMES:
+            filtered["theme"] = "ocean"
+        if filtered.get("mode") not in ("ask", "auto"):
+            filtered["mode"] = "ask"
+        return cls(**filtered)

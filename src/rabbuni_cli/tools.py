@@ -1,0 +1,451 @@
+"""Local tool registry and safe tool implementations for Rabbuni CLI."""
+
+from __future__ import annotations
+
+import difflib
+import os
+import platform
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from .memory import append_memory
+
+MAX_OUTPUT_CHARS = 18_000
+IGNORED_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".next",
+    ".mypy_cache",
+    ".ruff_cache",
+}
+
+
+@dataclass
+class ToolSpec:
+    """Definition of a callable tool exposed to Ollama."""
+
+    name: str
+    description: str
+    parameters: Dict[str, Any]
+    func: Callable[..., str]
+    requires_approval: bool = False
+    category: str = "general"
+
+    def to_ollama_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    extra = len(text) - limit
+    return f"{text[:limit]}\n\n... [truncated {extra} characters]"
+
+
+def _resolve_path(raw_path: str, cwd: Optional[Path] = None) -> Path:
+    base = cwd or Path.cwd()
+    path = Path(raw_path).expanduser()
+    return path if path.is_absolute() else (base / path).resolve()
+
+
+def make_diff(old_text: str, new_text: str, filename: str) -> str:
+    """Generate a compact unified diff for preview before applying edits."""
+    lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(keepends=False),
+            new_text.splitlines(keepends=False),
+            fromfile=f"a/{filename}",
+            tofile=f"b/{filename}",
+            lineterm="",
+            n=3,
+        )
+    )
+    if not lines:
+        return ""
+    if len(lines) > 120:
+        return "\n".join(lines[:120]) + f"\n... ({len(lines) - 120} more diff lines)"
+    return "\n".join(lines)
+
+
+def tool_list_dir(path: str = ".", max_entries: int = 120) -> str:
+    target = _resolve_path(path)
+    if not target.exists():
+        return f"Error: Directory not found: {target}"
+    if not target.is_dir():
+        return f"Error: Not a directory: {target}"
+
+    entries: List[str] = []
+    for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if len(entries) >= max_entries:
+            entries.append(f"... (stopped at {max_entries} entries)")
+            break
+        suffix = "/" if item.is_dir() else f"  ({item.stat().st_size:,} B)"
+        entries.append(f"{item.name}{suffix}")
+    header = f"Directory: {target} ({len(entries)} shown)\n"
+    return header + ("\n".join(entries) if entries else "(empty)")
+
+
+def tool_read_file(path: str, start_line: int = 1, end_line: int = 300) -> str:
+    target = _resolve_path(path)
+    if not target.exists():
+        return f"Error: File not found: {target}"
+    if target.is_dir():
+        return f"Error: Path is a directory, use list_dir instead: {target}"
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return f"Error reading {target}: {exc}"
+
+    lines = text.splitlines()
+    total = len(lines)
+    if total == 0:
+        return f"{target} (empty file)"
+
+    start = max(1, int(start_line))
+    end = min(total, int(end_line))
+    if start > total:
+        return f"Error: start_line {start} exceeds file length ({total} lines)."
+
+    numbered = [f"{idx:4d} | {lines[idx - 1]}" for idx in range(start, end + 1)]
+    header = f"File: {target} (lines {start}-{end} of {total})\n"
+    return _truncate(header + "\n".join(numbered))
+
+
+def tool_write_file(path: str, content: str) -> str:
+    target = _resolve_path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existed = target.exists()
+        target.write_text(content, encoding="utf-8")
+        line_count = len(content.splitlines())
+        action = "Updated" if existed else "Created"
+        return f"{action} {target} ({line_count} lines, {len(content.encode('utf-8')):,} bytes)."
+    except OSError as exc:
+        return f"Error writing {target}: {exc}"
+
+
+def tool_edit_file(path: str, target: str, replacement: str) -> str:
+    file_path = _resolve_path(path)
+    if not file_path.exists():
+        return f"Error: File not found: {file_path}"
+    try:
+        original = file_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"Error reading {file_path}: {exc}"
+
+    count = original.count(target)
+    if count == 0:
+        return f"Error: Target text not found in {file_path}. Read the file first and match exact text."
+    if count > 1:
+        return (
+            f"Error: Target text appeared {count} times in {file_path}. "
+            "Include more surrounding lines to make it unique."
+        )
+
+    updated = original.replace(target, replacement, 1)
+    try:
+        file_path.write_text(updated, encoding="utf-8")
+    except OSError as exc:
+        return f"Error writing {file_path}: {exc}"
+    return f"Edited {file_path} (1 occurrence replaced)."
+
+
+def tool_search_files(
+    query: str,
+    path: str = ".",
+    glob: str = "*",
+    max_matches: int = 80,
+) -> str:
+    root = _resolve_path(path)
+    if not root.exists():
+        return f"Error: Path not found: {root}"
+
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error:
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+
+    matches: List[str] = []
+    files_scanned = 0
+
+    for current_dir, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+        for filename in filenames:
+            file_path = Path(current_dir) / filename
+            if glob != "*" and not file_path.match(glob):
+                continue
+            files_scanned += 1
+            try:
+                if file_path.stat().st_size > 1_000_000:
+                    continue
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for idx, line in enumerate(content.splitlines(), start=1):
+                if pattern.search(line):
+                    try:
+                        rel = file_path.relative_to(root)
+                    except ValueError:
+                        rel = file_path
+                    matches.append(f"{rel}:{idx}: {line.strip()[:160]}")
+                    if len(matches) >= max_matches:
+                        header = f"Search '{query}' in {root} (showing first {max_matches} matches):\n"
+                        return _truncate(header + "\n".join(matches))
+
+    if not matches:
+        return f"No matches for '{query}' across {files_scanned} files in {root}."
+    header = f"Search '{query}' in {root} ({len(matches)} matches across {files_scanned} files):\n"
+    return _truncate(header + "\n".join(matches))
+
+
+def tool_run_command(command: str, timeout: int = 60) -> str:
+    timeout = max(5, min(int(timeout), 300))
+    try:
+        if os.name == "nt":
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", command],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                encoding="utf-8",
+                errors="replace",
+            )
+        else:
+            proc = subprocess.run(
+                ["bash", "-lc", command],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                encoding="utf-8",
+                errors="replace",
+            )
+    except subprocess.TimeoutExpired:
+        return f"Error: Command timed out after {timeout}s."
+    except OSError as exc:
+        return f"Error executing command: {exc}"
+
+    parts = [f"Exit code: {proc.returncode}"]
+    if proc.stdout.strip():
+        parts.append(f"STDOUT:\n{proc.stdout.rstrip()}")
+    if proc.stderr.strip():
+        parts.append(f"STDERR:\n{proc.stderr.rstrip()}")
+    if len(parts) == 1:
+        parts.append("(no output)")
+    return _truncate("\n\n".join(parts))
+
+
+def tool_save_memory(note: str) -> str:
+    if not note.strip():
+        return "Error: Memory note cannot be empty."
+    path = append_memory(note)
+    return f"Saved to personal memory ({path})."
+
+
+def tool_system_info() -> str:
+    return (
+        f"OS: {platform.system()} {platform.release()} ({platform.machine()})\n"
+        f"Python: {sys.version.split()[0]}\n"
+        f"Working directory: {Path.cwd()}\n"
+        f"Home directory: {Path.home()}\n"
+        f"Local time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
+
+
+def build_default_tools() -> Dict[str, ToolSpec]:
+    """Return the default registry of local tools available to the agent."""
+    specs = [
+        ToolSpec(
+            name="list_dir",
+            description="List files and subdirectories in a folder.",
+            category="filesystem",
+            requires_approval=False,
+            func=tool_list_dir,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path (relative or absolute). Defaults to '.'",
+                    },
+                    "max_entries": {
+                        "type": "integer",
+                        "description": "Maximum entries to list (default 120).",
+                    },
+                },
+                "required": [],
+            },
+        ),
+        ToolSpec(
+            name="read_file",
+            description="Read lines from a text file with line numbers.",
+            category="filesystem",
+            requires_approval=False,
+            func=tool_read_file,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the file."},
+                    "start_line": {
+                        "type": "integer",
+                        "description": "1-based start line (default 1).",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "1-based inclusive end line (default 300).",
+                    },
+                },
+                "required": ["path"],
+            },
+        ),
+        ToolSpec(
+            name="search_files",
+            description="Search for text or regex patterns across files in a directory.",
+            category="filesystem",
+            requires_approval=False,
+            func=tool_search_files,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Text or regex pattern to find."},
+                    "path": {"type": "string", "description": "Root folder (default '.')."},
+                    "glob": {
+                        "type": "string",
+                        "description": "Optional filename pattern, e.g. '*.py'.",
+                    },
+                },
+                "required": ["query"],
+            },
+        ),
+        ToolSpec(
+            name="write_file",
+            description="Create a new file or overwrite an existing file with full content.",
+            category="filesystem",
+            requires_approval=True,
+            func=tool_write_file,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Target file path."},
+                    "content": {"type": "string", "description": "Complete file contents."},
+                },
+                "required": ["path", "content"],
+            },
+        ),
+        ToolSpec(
+            name="edit_file",
+            description="Replace a unique exact text snippet inside an existing file.",
+            category="filesystem",
+            requires_approval=True,
+            func=tool_edit_file,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to existing file."},
+                    "target": {
+                        "type": "string",
+                        "description": "Exact existing text to replace (must match uniquely).",
+                    },
+                    "replacement": {
+                        "type": "string",
+                        "description": "New text to replace the target with.",
+                    },
+                },
+                "required": ["path", "target", "replacement"],
+            },
+        ),
+        ToolSpec(
+            name="run_command",
+            description="Run a shell command (PowerShell on Windows, bash on macOS/Linux) and return output.",
+            category="shell",
+            requires_approval=True,
+            func=tool_run_command,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Command string to execute."},
+                    "timeout": {
+                        "type": "integer",
+                        "description": "Timeout in seconds (default 60, max 300).",
+                    },
+                },
+                "required": ["command"],
+            },
+        ),
+        ToolSpec(
+            name="save_memory",
+            description="Save a durable personal preference, fact, or reminder to ~/.rabbuni/MEMORY.md.",
+            category="memory",
+            requires_approval=False,
+            func=tool_save_memory,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "note": {"type": "string", "description": "Concise fact or preference to remember."},
+                },
+                "required": ["note"],
+            },
+        ),
+        ToolSpec(
+            name="system_info",
+            description="Get OS, Python version, working directory, and local time.",
+            category="system",
+            requires_approval=False,
+            func=tool_system_info,
+            parameters={"type": "object", "properties": {}, "required": []},
+        ),
+    ]
+    return {spec.name: spec for spec in specs}
+
+
+def preview_tool_diff(name: str, args: Dict[str, Any]) -> str:
+    """Build a unified diff preview for write_file / edit_file before approval."""
+    path_str = str(args.get("path", ""))
+    if not path_str:
+        return ""
+    file_path = _resolve_path(path_str)
+    if name == "write_file":
+        new_content = str(args.get("content", ""))
+        old_content = file_path.read_text(encoding="utf-8", errors="replace") if file_path.exists() else ""
+        return make_diff(old_content, new_content, path_str)
+    if name == "edit_file" and file_path.exists():
+        old_content = file_path.read_text(encoding="utf-8", errors="replace")
+        target = str(args.get("target", ""))
+        replacement = str(args.get("replacement", ""))
+        if target and old_content.count(target) == 1:
+            return make_diff(old_content, old_content.replace(target, replacement, 1), path_str)
+    return ""
+
+
+def approval_key(name: str, args: Dict[str, Any]) -> str:
+    """Key used for 'always allow for this session' approvals."""
+    if name == "run_command":
+        cmd = str(args.get("command", "")).strip()
+        first = cmd.split()[0] if cmd.split() else ""
+        return f"run_command:{first}"
+    return name
+
+
+def summarize_result(result: str, elapsed_ms: float) -> str:
+    """Compact one-line summary for tool result cards."""
+    first = result.strip().splitlines()[0] if result.strip() else "done"
+    if len(first) > 90:
+        first = first[:87] + "..."
+    return f"{first}  ({elapsed_ms:.0f}ms)"

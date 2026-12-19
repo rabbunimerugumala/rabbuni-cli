@@ -1,0 +1,448 @@
+"""Rich terminal UI for Rabbuni CLI — Claude-CLI-grade layout, Markdown, code, tables, diffs."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from rich import box
+from rich.console import Console, Group
+from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+from . import __app_name__, __owner__, __version__
+from .config import Config, Theme
+from .ollama_client import ModelInfo
+
+# Crisp geometric Unicode emblem matching the Rabbuni CLI brand icon (>_ + R)
+LOGO_LINES = [
+    ("██████╗  ██╗", "█"),
+    ("██╔══██╗ ╚██╗", "▓"),
+    ("██████╔╝  ╚██╗", "▒"),
+    ("██╔══██╗  ██╔╝", "░"),
+    ("██║  ██║ ██╔╝ █████╗", " "),
+    ("╚═╝  ╚═╝ ╚═╝  ╚════╝", " "),
+]
+
+LOGO_MARK = [
+    "╭──────────────╮",
+    "│  ██████╗     │",
+    "│  ██╔══██╗ >_ │",
+    "│  ██████╔╝    │",
+    "│  ██╔══██╗  ✦ │",
+    "│  ██║  ██║    │",
+    "╰──────────────╯",
+]
+
+
+def create_console() -> Console:
+    return Console(highlight=False, soft_wrap=False)
+
+
+class TerminalUI:
+    """High-craft terminal renderer supporting live themes, Markdown, code, and tables."""
+
+    def __init__(self, config: Config, console: Optional[Console] = None):
+        self.config = config
+        self.console = console or create_console()
+
+    @property
+    def theme(self) -> Theme:
+        return self.config.get_theme()
+
+    def build_logo(self) -> Text:
+        t = self.theme
+        colors = [t.primary, t.primary, t.secondary, t.secondary, t.success, t.primary, t.border]
+        text = Text()
+        for idx, line in enumerate(LOGO_MARK):
+            if idx:
+                text.append("\n")
+            if "✦" in line:
+                left, right = line.split("✦", 1)
+                text.append(left, style=f"bold {colors[idx]}")
+                text.append("✦", style=f"bold {t.success}")
+                text.append(right, style=f"bold {colors[idx]}")
+            elif ">_" in line:
+                left, right = line.split(">_", 1)
+                text.append(left, style=f"bold {colors[idx]}")
+                text.append(">_", style=f"bold {t.success}")
+                text.append(right, style=f"bold {colors[idx]}")
+            else:
+                text.append(line, style=f"bold {colors[idx]}")
+        return text
+
+    def print_banner(
+        self,
+        *,
+        ollama_online: bool,
+        ollama_version: Optional[str],
+        model_count: int,
+        memory_loaded: bool,
+    ) -> None:
+        t = self.theme
+        grid = Table.grid(padding=(0, 3))
+        grid.add_column(justify="left", no_wrap=True)
+        grid.add_column(justify="left")
+
+        status_dot = f"[{t.success}]● online[/]" if ollama_online else f"[{t.warning}]○ offline[/]"
+        ver_suffix = f" [dim]v{ollama_version}[/dim]" if ollama_version else ""
+        mem_label = f"[{t.success}]loaded[/]" if memory_loaded else f"[{t.muted}]empty[/]"
+        mode_color = t.warning if self.config.mode == "auto" else t.success
+
+        cwd_str = str(Path.cwd())
+        home_str = str(Path.home())
+        if cwd_str.startswith(home_str):
+            cwd_str = "~" + cwd_str[len(home_str):]
+
+        info = Text()
+        info.append(f"{__app_name__.upper()}", style=f"bold {t.primary}")
+        info.append(f"  v{__version__}", style=t.muted)
+        info.append(f"  ·  by {__owner__}\n", style=t.muted)
+        info.append("─────────────────────────────────────────────\n", style=t.border)
+
+        meta = Table.grid(padding=(0, 2))
+        meta.add_column(style=f"bold {t.muted}", no_wrap=True)
+        meta.add_column()
+        meta.add_row("Model", f"[bold {t.secondary}]{self.config.model}[/]  [dim](ctx {self.config.num_ctx:,})[/dim]")
+        meta.add_row("Ollama", Text.from_markup(f"{status_dot}{ver_suffix}  [dim]({model_count} local)[/dim]"))
+        meta.add_row("Mode", Text.from_markup(f"[{mode_color}]{self.config.mode}[/]  [dim]·  theme: {t.name}  ·  memory: {mem_label}[/dim]"))
+        meta.add_row("Folder", f"[{t.muted}]{cwd_str}[/]")
+
+        hint = Text()
+        hint.append("\nTips: ", style=f"bold {t.muted}")
+        hint.append("/help", style=f"bold {t.primary}")
+        hint.append(" commands · ", style=t.muted)
+        hint.append("@file", style=f"bold {t.primary}")
+        hint.append(" attach · ", style=t.muted)
+        hint.append("Esc+Enter", style=f"bold {t.primary}")
+        hint.append(" newline · ", style=t.muted)
+        hint.append("/exit", style=f"bold {t.primary}")
+        hint.append(" quit", style=t.muted)
+
+        right_col = Group(info, meta, hint)
+        grid.add_row(self.build_logo(), right_col)
+
+        panel = Panel(
+            grid,
+            border_style=t.border,
+            box=box.ROUNDED,
+            padding=(1, 2),
+        )
+        self.console.print()
+        self.console.print(panel)
+        if not ollama_online:
+            self.print_warning(
+                "Ollama server is not running right now. Type [bold]/start[/bold] to launch it "
+                "or run [bold]ollama serve[/bold] in another terminal."
+            )
+        self.console.print()
+
+    def render_markdown(self, content: str) -> Markdown:
+        return Markdown(content, code_theme=self.theme.code_theme, hyperlinks=True)
+
+    def print_assistant_header(self) -> None:
+        t = self.theme
+        self.console.print(
+            Text.assemble(
+                ("✦ ", f"bold {t.primary}"),
+                ("rabbuni", f"bold {t.secondary}"),
+            )
+        )
+
+    def print_assistant_footer(self, *, tok_per_sec: float, elapsed: float, steps: int) -> None:
+        t = self.theme
+        parts = [self.config.model]
+        if tok_per_sec > 0:
+            parts.append(f"{tok_per_sec:.1f} tok/s")
+        parts.append(f"{elapsed:.1f}s")
+        if steps > 1:
+            parts.append(f"{steps} steps")
+        self.console.print(f"[{t.muted}]  {' · '.join(parts)}[/]")
+        self.console.print()
+
+    def print_thinking(self, thinking: str) -> None:
+        t = self.theme
+        cleaned = thinking.strip()
+        if not cleaned:
+            return
+        if len(cleaned) > 1200:
+            cleaned = cleaned[:1200] + "\n... (thinking truncated)"
+        self.console.print(
+            Panel(
+                Text(cleaned, style=f"italic {t.muted}"),
+                title=f"[{t.muted}]reasoning[/]",
+                title_align="left",
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+    def print_tool_start(self, name: str, args: Dict[str, Any]) -> None:
+        t = self.theme
+        formatted_args = ", ".join(f"{k}={_short_val(v)}" for k, v in args.items())
+        line = Text()
+        line.append("  ╭─ ", style=t.border)
+        line.append("▸ ", style=f"bold {t.primary}")
+        line.append(name, style=f"bold {t.secondary}")
+        if formatted_args:
+            line.append(f"  {formatted_args}", style=t.muted)
+        self.console.print(line)
+
+    def print_tool_diff(self, diff_text: str) -> None:
+        t = self.theme
+        if not diff_text:
+            return
+        styled = Text()
+        for idx, line in enumerate(diff_text.splitlines()):
+            if idx:
+                styled.append("\n")
+            if line.startswith("+++") or line.startswith("---"):
+                styled.append(line, style=f"bold {t.muted}")
+            elif line.startswith("@@"):
+                styled.append(line, style=f"bold {t.primary}")
+            elif line.startswith("+"):
+                styled.append(line, style=t.success)
+            elif line.startswith("-"):
+                styled.append(line, style=t.error)
+            else:
+                styled.append(line, style=t.muted)
+        self.console.print(
+            Panel(
+                styled,
+                title=f"[{t.warning}]proposed diff[/]",
+                title_align="left",
+                border_style=t.border,
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+    def print_tool_result(self, summary: str, ok: bool = True) -> None:
+        t = self.theme
+        icon = "✓" if ok else "✗"
+        color = t.success if ok else t.error
+        line = Text()
+        line.append("  ╰─ ", style=t.border)
+        line.append(f"{icon} ", style=f"bold {color}")
+        line.append(summary, style=t.muted if ok else t.error)
+        self.console.print(line)
+
+    def print_info(self, message: str) -> None:
+        t = self.theme
+        self.console.print(f"[{t.primary}]ℹ[/] {message}")
+
+    def print_success(self, message: str) -> None:
+        t = self.theme
+        self.console.print(f"[{t.success}]✓[/] {message}")
+
+    def print_warning(self, message: str) -> None:
+        t = self.theme
+        self.console.print(f"[{t.warning}]⚠[/] {message}")
+
+    def print_error(self, message: str) -> None:
+        t = self.theme
+        self.console.print(
+            Panel(
+                Text(message, style=t.error),
+                title=f"[bold {t.error}]error[/]",
+                title_align="left",
+                border_style=t.error,
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+    def print_help_table(self) -> None:
+        t = self.theme
+        table = Table(
+            title=f"[bold {t.primary}]Commands & Shortcuts[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+            show_edge=True,
+            pad_edge=True,
+        )
+        table.add_column("Command", style=f"bold {t.primary}", no_wrap=True)
+        table.add_column("Description", style="white")
+        rows = [
+            ("/help", "Show this commands & shortcuts table"),
+            ("/models", "List installed Ollama models (live API + local disk)"),
+            ("/model <name>", "Switch the active Ollama model"),
+            ("/start", "Start the local Ollama server if it is offline"),
+            ("/tools", "Show all agent tools and approval rules"),
+            ("/mode <ask|auto>", "Toggle confirmation prompts (ask or auto-approve)"),
+            ("/theme <name>", "Switch color theme: ocean, emerald, amber, rose"),
+            ("/memory [add <text>|clear]", "View, add to, or clear personal MEMORY.md"),
+            ("/save [name]", "Save the current conversation session"),
+            ("/load <name>", "Load a previously saved session"),
+            ("/sessions", "List saved conversation sessions"),
+            ("/status", "Show session stats, model, context, and system info"),
+            ("/copy", "Copy the last assistant response to clipboard"),
+            ("/clear", "Clear current conversation messages"),
+            ("/exit", "Exit Rabbuni CLI (also Ctrl+D or 'quit')"),
+            ("@path/to/file", "Attach a file's contents directly inside your prompt"),
+            ("Esc + Enter", "Insert a new line for multi-line prompts"),
+        ]
+        for cmd, desc in rows:
+            table.add_row(cmd, desc)
+        self.console.print(table)
+        self.console.print()
+
+    def print_models_table(self, models: List[ModelInfo], active_model: str) -> None:
+        t = self.theme
+        table = Table(
+            title=f"[bold {t.primary}]Installed Ollama Models[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+        )
+        table.add_column("Active", justify="center", width=6)
+        table.add_column("Model", style=f"bold {t.primary}")
+        table.add_column("Size", justify="right")
+        table.add_column("Params", justify="right")
+        table.add_column("Quant")
+        table.add_column("Family")
+        table.add_column("Source", style=t.muted)
+
+        if not models:
+            self.print_warning("No Ollama models found. Install one with: [bold]ollama pull qwen2.5:7b[/bold]")
+            return
+
+        for m in models:
+            marker = f"[{t.success}]●[/]" if m.name == active_model else f"[{t.muted}]·[/]"
+            table.add_row(
+                marker,
+                m.name,
+                m.size_human,
+                m.parameter_size or "—",
+                m.quantization or "—",
+                m.family or "—",
+                m.source,
+            )
+        self.console.print(table)
+        self.console.print()
+
+    def print_tools_table(self, tools: Dict[str, Any], always_allowed: set[str]) -> None:
+        t = self.theme
+        table = Table(
+            title=f"[bold {t.primary}]Available Agent Tools[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+        )
+        table.add_column("Tool", style=f"bold {t.primary}", no_wrap=True)
+        table.add_column("Category", style=t.muted)
+        table.add_column("Approval")
+        table.add_column("Description")
+
+        for spec in tools.values():
+            if self.config.mode == "auto" or not spec.requires_approval:
+                appr = f"[{t.success}]auto[/]"
+            elif any(k == spec.name or k.startswith(f"{spec.name}:") for k in always_allowed):
+                appr = f"[{t.success}]allowed (session)[/]"
+            else:
+                appr = f"[{t.warning}]ask[/]"
+            table.add_row(spec.name, spec.category, appr, spec.description)
+        self.console.print(table)
+        self.console.print()
+
+    def print_sessions_table(self, sessions: List[Dict[str, Any]]) -> None:
+        t = self.theme
+        if not sessions:
+            self.print_info("No saved sessions yet. Use [bold]/save my-session[/bold] to save one.")
+            return
+        table = Table(
+            title=f"[bold {t.primary}]Saved Sessions[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+        )
+        table.add_column("Name", style=f"bold {t.primary}")
+        table.add_column("Model")
+        table.add_column("Turns", justify="right")
+        table.add_column("Saved At", style=t.muted)
+        for s in sessions:
+            table.add_row(s["name"], s["model"] or "—", str(s["turns"]), s["saved_at"] or "—")
+        self.console.print(table)
+        self.console.print()
+
+    def print_status_table(self, rows: List[tuple[str, str]], title: str = "Session Status") -> None:
+        t = self.theme
+        table = Table(
+            title=f"[bold {t.primary}]{title}[/]",
+            box=box.ROUNDED,
+            border_style=t.border,
+            header_style=f"bold {t.secondary}",
+        )
+        table.add_column("Setting", style=f"bold {t.secondary}", no_wrap=True)
+        table.add_column("Value")
+        for key, val in rows:
+            table.add_row(key, val)
+        self.console.print(table)
+        self.console.print()
+
+    def ask_approval(self, tool_name: str, summary: str) -> str:
+        """Ask user: 'y' allow once, 'a' always allow for session, 'n' deny."""
+        t = self.theme
+        prompt = Text()
+        prompt.append("  Allow ", style=t.warning)
+        prompt.append(tool_name, style=f"bold {t.secondary}")
+        if summary:
+            prompt.append(f" ({summary})", style=t.muted)
+        prompt.append("? ", style=t.warning)
+        prompt.append("[y]", style=f"bold {t.success}")
+        prompt.append(" yes  ", style=t.muted)
+        prompt.append("[a]", style=f"bold {t.primary}")
+        prompt.append(" always (session)  ", style=t.muted)
+        prompt.append("[N]", style=f"bold {t.error}")
+        prompt.append(" no: ", style=t.muted)
+        self.console.print(prompt, end="")
+        try:
+            answer = input().strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            self.console.print()
+            return "n"
+        if answer in ("y", "yes"):
+            return "y"
+        if answer in ("a", "always"):
+            return "a"
+        return "n"
+
+
+def copy_to_clipboard(text: str) -> bool:
+    """Copy text to the system clipboard using native OS utilities."""
+    if not text:
+        return False
+    try:
+        if shutil.which("powershell"):
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+                input=text,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=5,
+            )
+            return proc.returncode == 0
+        if shutil.which("pbcopy"):
+            subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=5)
+            return True
+        if shutil.which("xclip"):
+            subprocess.run(["xclip", "-selection", "clipboard"], input=text, text=True, check=True, timeout=5)
+            return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return False
+
+
+def _short_val(value: Any, limit: int = 56) -> str:
+    text = repr(value) if not isinstance(value, str) else f'"{value}"'
+    text = text.replace("\n", "\\n")
+    if len(text) > limit:
+        return text[: limit - 3] + "..."
+    return text

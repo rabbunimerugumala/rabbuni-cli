@@ -1,0 +1,334 @@
+"""Core tool-calling agent loop powered by Ollama with live Rich streaming."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from rich.live import Live
+from rich.spinner import Spinner
+from rich.text import Text
+
+from .config import Config
+from .memory import load_memory
+from .ollama_client import OllamaClient, OllamaError
+from .tools import (
+    ToolSpec,
+    approval_key,
+    build_default_tools,
+    preview_tool_diff,
+    summarize_result,
+)
+from .ui import TerminalUI
+
+FILE_MENTION_RE = re.compile(r"(?<![\w/\\])@([A-Za-z0-9_.\-/\\]+)")
+MAX_MENTION_BYTES = 32_000
+
+
+@dataclass
+class AgentStats:
+    """Cumulative session statistics."""
+
+    turns: int = 0
+    tool_calls: int = 0
+    last_eval_tokens: int = 0
+    last_tok_per_sec: float = 0.0
+    last_elapsed: float = 0.0
+    total_eval_tokens: int = 0
+    last_response: str = ""
+    always_allowed: Set[str] = field(default_factory=set)
+
+
+def expand_file_mentions(prompt: str, cwd: Optional[Path] = None) -> Tuple[str, List[str]]:
+    """Expand `@relative/path` mentions by appending file contents safely."""
+    base = cwd or Path.cwd()
+    attached: List[str] = []
+    blocks: List[str] = []
+
+    for match in FILE_MENTION_RE.finditer(prompt):
+        raw = match.group(1).rstrip(".,;:!?)")
+        candidate = Path(raw).expanduser()
+        target = candidate if candidate.is_absolute() else (base / candidate)
+        if not target.exists() or not target.is_file():
+            continue
+        if str(raw) in attached:
+            continue
+        try:
+            content = target.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if len(content.encode("utf-8")) > MAX_MENTION_BYTES:
+            content = content[:MAX_MENTION_BYTES] + "\n... [truncated]"
+        ext = target.suffix.lstrip(".") or "text"
+        blocks.append(f"\n\n### Attached file: `{raw}`\n```{ext}\n{content}\n```")
+        attached.append(raw)
+
+    if not blocks:
+        return prompt, []
+    return prompt + "".join(blocks), attached
+
+
+def estimate_tokens(messages: List[Dict[str, Any]]) -> int:
+    """Fast rough token estimator (~4 chars per token)."""
+    total_chars = 0
+    for msg in messages:
+        total_chars += len(str(msg.get("content") or ""))
+        if msg.get("tool_calls"):
+            total_chars += len(json.dumps(msg["tool_calls"]))
+    return max(1, total_chars // 4)
+
+
+class RabbuniAgent:
+    """Stateful local CLI agent combining Ollama tool-calling + Rich live streaming."""
+
+    def __init__(
+        self,
+        config: Config,
+        client: Optional[OllamaClient] = None,
+        ui: Optional[TerminalUI] = None,
+        tools: Optional[Dict[str, ToolSpec]] = None,
+        approval_callback: Optional[Callable[[str, str], str]] = None,
+    ):
+        self.config = config
+        self.client = client or OllamaClient(base_url=config.ollama_url, timeout=config.timeout_seconds)
+        self.ui = ui or TerminalUI(config)
+        self.tools = tools if tools is not None else build_default_tools()
+        self.approval_callback = approval_callback or self.ui.ask_approval
+        self.messages: List[Dict[str, Any]] = []
+        self.stats = AgentStats()
+        self._tool_support_disabled_for: Set[str] = set()
+
+    def build_system_message(self) -> Dict[str, str]:
+        parts = [self.config.system_prompt.strip()]
+        parts.append(f"\nCurrent working directory: {Path.cwd()}")
+        memory = load_memory()
+        if memory:
+            parts.append(f"\nPersonal Memory (~/.rabbuni/MEMORY.md):\n{memory}")
+        return {"role": "system", "content": "\n".join(parts)}
+
+    def reset(self) -> None:
+        self.messages.clear()
+        self.stats.turns = 0
+        self.stats.last_response = ""
+
+    def load_messages(self, messages: List[Dict[str, Any]]) -> None:
+        self.messages = [m for m in messages if m.get("role") != "system"]
+        self.stats.turns = sum(1 for m in self.messages if m.get("role") == "user")
+
+    def _trim_messages_if_needed(self) -> None:
+        """Keep conversation safely within ~75% of configured num_ctx."""
+        budget = int(self.config.num_ctx * 0.75)
+        while len(self.messages) > 6 and estimate_tokens(self.messages) > budget:
+            # Drop oldest user/assistant pair (or single oldest message)
+            self.messages.pop(0)
+
+    def _build_options(self) -> Dict[str, Any]:
+        opts: Dict[str, Any] = {
+            "temperature": self.config.temperature,
+            "num_ctx": self.config.num_ctx,
+        }
+        opts.update(self.config.extra_options)
+        return opts
+
+    def run_turn(self, user_input: str, *, live_stream: bool = True) -> str:
+        """Run one complete user turn, executing any requested tools in a loop."""
+        expanded, attached = expand_file_mentions(user_input)
+        if attached:
+            self.ui.print_info(f"Attached: [bold]{', '.join(attached)}[/bold]")
+
+        self.messages.append({"role": "user", "content": expanded})
+        self.stats.turns += 1
+        self._trim_messages_if_needed()
+
+        start_time = time.monotonic()
+        final_text = ""
+        last_tok_speed = 0.0
+        steps_used = 0
+        tool_schemas = [spec.to_ollama_schema() for spec in self.tools.values()]
+
+        for step in range(1, self.config.max_steps + 1):
+            steps_used = step
+            payload_messages = [self.build_system_message(), *self.messages]
+            use_tools = self.config.model not in self._tool_support_disabled_for
+
+            try:
+                content, thinking, tool_calls, tok_speed, eval_tokens = self._stream_once(
+                    payload_messages=payload_messages,
+                    tools=tool_schemas if use_tools else None,
+                    live_stream=live_stream,
+                )
+            except OllamaError as exc:
+                err_lower = str(exc).lower()
+                if use_tools and ("does not support tools" in err_lower or "tool" in err_lower and "support" in err_lower):
+                    self._tool_support_disabled_for.add(self.config.model)
+                    self.ui.print_warning(
+                        f"Model [bold]{self.config.model}[/bold] does not support native tool calling — "
+                        "continuing in chat-only mode."
+                    )
+                    content, thinking, tool_calls, tok_speed, eval_tokens = self._stream_once(
+                        payload_messages=payload_messages,
+                        tools=None,
+                        live_stream=live_stream,
+                    )
+                else:
+                    raise
+
+            last_tok_speed = tok_speed or last_tok_speed
+            self.stats.last_eval_tokens = eval_tokens
+            self.stats.total_eval_tokens += eval_tokens
+
+            assistant_msg: Dict[str, Any] = {"role": "assistant", "content": content}
+            if tool_calls:
+                assistant_msg["tool_calls"] = tool_calls
+            self.messages.append(assistant_msg)
+
+            if thinking and self.config.show_thinking:
+                self.ui.print_thinking(thinking)
+
+            if not tool_calls:
+                final_text = content
+                break
+
+            # Execute each requested tool call and append results for next loop iteration
+            for call in tool_calls:
+                fn = call.get("function") or {}
+                tool_name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments") or {}
+                if isinstance(raw_args, str):
+                    try:
+                        args = json.loads(raw_args)
+                    except json.JSONDecodeError:
+                        args = {}
+                else:
+                    args = dict(raw_args)
+
+                result_text = self._execute_tool_with_ui(tool_name, args)
+                self.messages.append({"role": "tool", "content": result_text})
+                self.stats.tool_calls += 1
+
+            # Brief separator before the next model step
+            self.ui.console.print()
+        else:
+            warning = f"Reached max tool-calling steps ({self.config.max_steps}). Stopping safely."
+            self.ui.print_warning(warning)
+            final_text = final_text or warning
+
+        elapsed = time.monotonic() - start_time
+        self.stats.last_elapsed = elapsed
+        self.stats.last_tok_per_sec = last_tok_speed
+        self.stats.last_response = final_text
+        self.ui.print_assistant_footer(
+            tok_per_sec=last_tok_speed,
+            elapsed=elapsed,
+            steps=steps_used,
+        )
+        return final_text
+
+    def _stream_once(
+        self,
+        *,
+        payload_messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        live_stream: bool,
+    ) -> Tuple[str, str, List[Dict[str, Any]], float, int]:
+        content_parts: List[str] = []
+        thinking_parts: List[str] = []
+        tool_calls: List[Dict[str, Any]] = []
+        tok_speed = 0.0
+        eval_tokens = 0
+        header_shown = False
+
+        stream = self.client.chat_stream(
+            model=self.config.model,
+            messages=payload_messages,
+            tools=tools,
+            options=self._build_options(),
+        )
+
+        if not live_stream:
+            for chunk in stream:
+                if chunk.thinking:
+                    thinking_parts.append(chunk.thinking)
+                if chunk.content:
+                    content_parts.append(chunk.content)
+                if chunk.tool_calls:
+                    tool_calls.extend(chunk.tool_calls)
+                if chunk.done:
+                    tok_speed = chunk.tokens_per_second
+                    eval_tokens = chunk.eval_count
+            full_text = "".join(content_parts)
+            if full_text:
+                self.ui.print_assistant_header()
+                self.ui.console.print(self.ui.render_markdown(full_text))
+            return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
+
+        t = self.ui.theme
+        from rich.console import Group
+
+        header = Text.assemble(("✦ ", f"bold {t.primary}"), ("rabbuni", f"bold {t.secondary}"))
+        spinner = Spinner("dots", text=Text(f" thinking ({self.config.model})…", style=t.muted), style=t.primary)
+        with Live(spinner, console=self.ui.console, refresh_per_second=12, transient=False) as live:
+            for chunk in stream:
+                if chunk.thinking:
+                    thinking_parts.append(chunk.thinking)
+                    live.update(
+                        Spinner("dots", text=Text(" reasoning…", style=f"italic {t.muted}"), style=t.secondary)
+                    )
+                if chunk.content:
+                    content_parts.append(chunk.content)
+                    header_shown = True
+                    live.update(Group(header, self.ui.render_markdown("".join(content_parts))))
+                if chunk.tool_calls:
+                    tool_calls.extend(chunk.tool_calls)
+                if chunk.done:
+                    tok_speed = chunk.tokens_per_second
+                    eval_tokens = chunk.eval_count
+            if not header_shown:
+                live.update(Text(""))
+
+        return "".join(content_parts), "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
+
+    def _execute_tool_with_ui(self, name: str, args: Dict[str, Any]) -> str:
+        spec = self.tools.get(name)
+        if spec is None:
+            self.ui.print_tool_start(name, args)
+            msg = f"Error: Unknown tool '{name}'. Available tools: {', '.join(self.tools)}"
+            self.ui.print_tool_result(msg, ok=False)
+            return msg
+
+        self.ui.print_tool_start(name, args)
+
+        if name in ("write_file", "edit_file"):
+            diff = preview_tool_diff(name, args)
+            if diff:
+                self.ui.print_tool_diff(diff)
+
+        if spec.requires_approval and self.config.mode != "auto":
+            key = approval_key(name, args)
+            if key not in self.stats.always_allowed:
+                summary = args.get("command") or args.get("path") or ""
+                choice = self.approval_callback(name, str(summary)[:60])
+                if choice == "a":
+                    self.stats.always_allowed.add(key)
+                elif choice != "y":
+                    msg = "Action cancelled by user."
+                    self.ui.print_tool_result(msg, ok=False)
+                    return msg
+
+        t0 = time.monotonic()
+        try:
+            result = spec.func(**args)
+            ok = not result.startswith("Error:")
+        except TypeError as exc:
+            result = f"Error: Invalid arguments for '{name}': {exc}"
+            ok = False
+        except Exception as exc:  # noqa: BLE001
+            result = f"Error running '{name}': {exc}"
+            ok = False
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        self.ui.print_tool_result(summarize_result(result, elapsed_ms), ok=ok)
+        return result

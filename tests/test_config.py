@@ -1,0 +1,26 @@
+"""Tests for Config and color themes."""
+
+from pathlib import Path
+
+from rabbuni_cli.config import THEMES, Config
+
+
+def test_config_roundtrip(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg = Config(model="qwen2.5:7b", theme="emerald", mode="auto", num_ctx=8192)
+    cfg.save(cfg_path)
+
+    loaded = Config.load(cfg_path)
+    assert loaded.model == "qwen2.5:7b"
+    assert loaded.theme == "emerald"
+    assert loaded.mode == "auto"
+    assert loaded.num_ctx == 8192
+
+
+def test_config_invalid_theme_and_mode_fallback(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text('{"theme": "neon-invalid", "mode": "yolo"}', encoding="utf-8")
+    loaded = Config.load(cfg_path)
+    assert loaded.theme == "ocean"
+    assert loaded.mode == "ask"
+    assert loaded.get_theme() == THEMES["ocean"]
