@@ -721,6 +721,7 @@ def _run_repl(
         complete_while_typing=True,
         complete_in_thread=False,
         reserve_space_for_menu=0,
+        erase_when_done=False,
         key_bindings=kb,
     )
 
@@ -765,7 +766,6 @@ def _run_repl(
                 bottom_toolbar=bottom_toolbar,
                 placeholder=placeholder,
                 multiline=False,
-                erase_when_done=False,
             )
         except KeyboardInterrupt:
             ui.print_info("Use [bold]/exit[/bold] or Ctrl+D to quit.")

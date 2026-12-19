@@ -107,3 +107,24 @@ def test_toolbar_never_wraps_and_escapes_html() -> None:
         assert "\n" not in plain
         assert len(plain) <= cols
         assert "ask" in plain
+
+
+def test_prompt_session_kwargs_match_installed_prompt_toolkit() -> None:
+    import inspect
+
+    from prompt_toolkit import PromptSession
+
+    init_params = inspect.signature(PromptSession.__init__).parameters
+    prompt_params = inspect.signature(PromptSession.prompt).parameters
+    for kw in (
+        "history",
+        "completer",
+        "complete_while_typing",
+        "complete_in_thread",
+        "reserve_space_for_menu",
+        "erase_when_done",
+        "key_bindings",
+    ):
+        assert kw in init_params, f"{kw} missing from PromptSession.__init__"
+    for kw in ("style", "bottom_toolbar", "placeholder", "multiline"):
+        assert kw in prompt_params, f"{kw} missing from PromptSession.prompt"
