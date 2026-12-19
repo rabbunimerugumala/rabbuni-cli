@@ -30,58 +30,80 @@ Built by **Rabbuni Merugumala** — zero cloud fees, 100% private, rich Markdown
 
 ---
 
-## Quick Start
+## Who This Is For
 
-### 1. Make sure Ollama is running
+**Rabbuni CLI** is built for **Rabbuni Merugumala** (and any developer who wants a fast, private, terminal-only coding assistant running 100% locally on Ollama with no cloud subscriptions or API keys).
+
+---
+
+## How to Run It
+
+### Step 1 — Start Ollama
+Make sure [Ollama](https://ollama.com) is installed and running:
 ```powershell
 ollama serve
 ollama list
 ```
-Recommended local tool-calling model (already detected if installed):
+If you don't have a model pulled yet:
 ```powershell
 ollama pull qwen2.5:7b
 ```
+> Tip: You can also launch `rabbuni` first and type **`/start`** inside the terminal to start `ollama serve` in the background.
 
-### 2. Install `rabbuni-cli` globally (editable)
+### Step 2 — Install `rabbuni-cli`
+Clone the repo and install it globally as an editable package so `rabbuni` and `rcli` work from **any** folder:
 ```powershell
-cd C:\Users\rabbu\rabbuni-cli
+git clone https://github.com/rabbunimerugumala/rabbuni-cli.git
+cd rabbuni-cli
 pip install --no-build-isolation -e .
 ```
 
-### 3. Run diagnostics
+### Step 3 — Verify your setup
 ```powershell
 rabbuni doctor
 ```
+This checks Python, the Ollama binary, whether the server is online, installed models, config/memory paths, and icon assets.
 
-### 4. Launch your terminal agent
+### Step 4 — Launch & use
 ```powershell
-rabbuni          # or short alias: rcli
+# Interactive terminal session (history, autocomplete, live bottom toolbar)
+rabbuni              # or short alias: rcli
+
+# One-shot question or task
+rabbuni "compare Python lists vs tuples in a table with code examples"
+
+# Pipe any file or command output directly into it
+Get-Content app.py | rabbuni "review this code for bugs"
+
+# Attach files inline using @path
+rabbuni "explain @src/rabbuni_cli/agent.py"
+
+# Run with one-time overrides
+rabbuni --model qwen2.5:7b --theme emerald --auto "inspect this project"
 ```
 
 ---
 
-## Usage Modes
+## How to Change Models & Customize Everything
 
-```powershell
-# Interactive REPL (with history, autocomplete, toolbar)
-rabbuni
+You can switch the Ollama model, colors, approval mode, context size, or personal instructions at any time:
 
-# One-shot command
-rabbuni "compare Python lists vs tuples in a table with code examples"
+| What you want to change | Command / Location |
+|---|---|
+| **Pull a new local model** | `ollama pull <model-name>` (e.g., `ollama pull qwen2.5-coder:7b` or `ollama pull llama3.1:8b`) |
+| **List available models** | `rabbuni models` or `/models` inside chat |
+| **Switch model inside chat** | `/model <model-name>` (saves automatically as your default) |
+| **Switch model for one run** | `rabbuni --model <model-name> "your prompt"` |
+| **Switch model via CLI config** | `rabbuni config set model <model-name>` |
+| **Change context window** | `rabbuni config set num_ctx 32768` |
+| **Change temperature** | `rabbuni config set temperature 0.2` |
+| **Change color theme** | `/theme ocean` \| `/theme emerald` \| `/theme amber` \| `/theme rose` |
+| **Change tool approval mode** | `/mode ask` (confirm risky actions) or `/mode auto` |
+| **Edit your personal memory** | `/memory add I prefer Python 3.12` or edit `~/.rabbuni/MEMORY.md` |
+| **Edit full config / system prompt** | Edit `~/.rabbuni/config.json` (run `rabbuni config show` to see all values) |
+| **Change Ollama server URL** | `rabbuni config set ollama_url http://localhost:11434` |
 
-# Pipe input from another command
-Get-Content app.py | rabbuni "review this code for bugs"
-
-# Override model, theme, or auto-approve mode
-rabbuni --model qwen2.5:7b --theme emerald --auto "inspect this project"
-
-# Diagnostics, models, and config
-rabbuni doctor
-rabbuni models
-rabbuni config show
-rabbuni config set theme ocean
-rabbuni config set num_ctx 32768
-```
+> **Auto-fallback note:** If you select a model that doesn't support native tool calling, Rabbuni CLI automatically switches that model to chat-only mode so it still works cleanly without crashing.
 
 ---
 
