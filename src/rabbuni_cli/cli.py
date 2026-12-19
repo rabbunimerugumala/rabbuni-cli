@@ -580,12 +580,17 @@ def _handle_slash_command(
         online = agent.client.is_running()
         t = ui.theme
         endpoint = config.effective_api_url() if config.is_remote_api() else config.ollama_url
+        key_display = (
+            f"{config.masked_api_key()} ({config.api_key_source()})"
+            if config.effective_api_key()
+            else "(not set)"
+        )
         rows = [
             ("Provider", f"[bold {t.primary}]{config.provider}[/]"),
             ("Model", f"[bold {t.secondary}]{config.model}[/]"),
             ("Status", f"[{t.success}]ready[/]" if online else f"[{t.warning}]offline / key missing[/]"),
             ("URL", endpoint or "—"),
-            ("API key", f"{config.masked_api_key()} ({config.api_key_source()})" if config.is_remote_api() else "not needed"),
+            ("API key", key_display if config.is_remote_api() else "not needed"),
             ("Mode / Theme", f"{config.mode} / {config.theme}"),
             ("Turns / Tools", f"{agent.stats.turns} turns · {agent.stats.tool_calls} tool calls"),
             ("Context (est.)", f"~{est:,} / {config.num_ctx:,} tokens"),
@@ -817,12 +822,17 @@ def _build_main_parser() -> argparse.ArgumentParser:
 
 def _handle_config_subcommand(args: List[str], config: Config, ui: TerminalUI) -> int:
     if not args or args[0] == "show":
+        key_display = (
+            f"{config.masked_api_key()} ({config.api_key_source()})"
+            if config.effective_api_key()
+            else "(not set)"
+        )
         rows = [
             ("provider", config.provider),
             ("model", config.model),
             ("ollama_url", config.ollama_url),
             ("api_base_url", config.effective_api_url() or "—"),
-            ("api_key", f"{config.masked_api_key()} ({config.api_key_source()})"),
+            ("api_key", key_display),
             ("num_ctx", str(config.num_ctx)),
             ("temperature", str(config.temperature)),
             ("max_steps", str(config.max_steps)),
