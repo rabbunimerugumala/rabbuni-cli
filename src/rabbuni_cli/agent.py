@@ -406,6 +406,7 @@ class RabbuniAgent:
         final_text = ""
         last_tok_speed = 0.0
         steps_used = 0
+        saw_tool_calls = False
         tool_schemas = [spec.to_ollama_schema() for spec in self.tools.values()]
 
         for step in range(1, self.config.max_steps + 1):
@@ -418,6 +419,8 @@ class RabbuniAgent:
                     payload_messages=payload_messages,
                     tools=tool_schemas if use_tools else None,
                     live_stream=live_stream,
+                    user_prompt=user_input if not saw_tool_calls else "",
+                    start_time=start_time,
                 )
             except OllamaError as exc:
                 err_lower = str(exc).lower()
@@ -431,6 +434,8 @@ class RabbuniAgent:
                         payload_messages=payload_messages,
                         tools=None,
                         live_stream=live_stream,
+                        user_prompt=user_input if not saw_tool_calls else "",
+                        start_time=start_time,
                     )
                 else:
                     raise
@@ -450,6 +455,10 @@ class RabbuniAgent:
             if not tool_calls:
                 final_text = content
                 break
+
+            if not saw_tool_calls:
+                saw_tool_calls = True
+                self.ui.print_user_message(user_input)
 
             # Execute each requested tool call and append results for next loop iteration
             for call in tool_calls:
@@ -482,11 +491,14 @@ class RabbuniAgent:
         self.stats.last_elapsed = elapsed
         self.stats.last_tok_per_sec = last_tok_speed
         self.stats.last_response = final_text
-        self.ui.print_assistant_footer(
-            tok_per_sec=last_tok_speed,
-            elapsed=elapsed,
-            steps=steps_used,
-        )
+        if saw_tool_calls:
+            self.ui.print_assistant_footer(
+                tok_per_sec=last_tok_speed,
+                elapsed=elapsed,
+                steps=steps_used,
+            )
+        else:
+            self.ui.console.print()
         return final_text
 
     def _stream_once(
@@ -495,6 +507,8 @@ class RabbuniAgent:
         payload_messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
         live_stream: bool,
+        user_prompt: str = "",
+        start_time: Optional[float] = None,
     ) -> Tuple[str, str, List[Dict[str, Any]], float, int]:
         content_parts: List[str] = []
         thinking_parts: List[str] = []
@@ -502,6 +516,7 @@ class RabbuniAgent:
         tok_speed = 0.0
         eval_tokens = 0
         header_shown = False
+        t_start = start_time if start_time is not None else time.monotonic()
 
         stream = self.client.chat_stream(
             model=self.config.model,
@@ -523,7 +538,19 @@ class RabbuniAgent:
                     eval_tokens = chunk.eval_count
             full_text = "".join(content_parts)
             if full_text:
-                self.ui.console.print(self.ui.render_response_panel(full_text, streaming=False))
+                elapsed = time.monotonic() - t_start
+                if user_prompt:
+                    self.ui.console.print(
+                        self.ui.render_turn_card(
+                            user_prompt=user_prompt,
+                            assistant_content=full_text,
+                            streaming=False,
+                            tok_per_sec=tok_speed,
+                            elapsed=elapsed,
+                        )
+                    )
+                else:
+                    self.ui.console.print(self.ui.render_response_panel(full_text, streaming=False))
             return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
 
         t = self.ui.theme
@@ -557,8 +584,18 @@ class RabbuniAgent:
         model_name = self.config.model
         thinking_view = _RotatingThinking(pick_thinking_phrase())
 
+        initial_renderable: Any = (
+            self.ui.render_turn_card(
+                user_prompt=user_prompt,
+                thinking_renderable=thinking_view,
+                streaming=True,
+            )
+            if user_prompt
+            else thinking_view
+        )
+
         with Live(
-            thinking_view,
+            initial_renderable,
             console=self.ui.console,
             refresh_per_second=12,
             transient=True,
@@ -572,17 +609,39 @@ class RabbuniAgent:
                 if chunk.content:
                     content_parts.append(chunk.content)
                     header_shown = True
-                    live.update(self.ui.render_response_panel("".join(content_parts), streaming=True))
+                    joined = "".join(content_parts)
+                    if user_prompt:
+                        live.update(
+                            self.ui.render_turn_card(
+                                user_prompt=user_prompt,
+                                assistant_content=joined,
+                                streaming=True,
+                            )
+                        )
+                    else:
+                        live.update(self.ui.render_response_panel(joined, streaming=True))
                 if chunk.tool_calls:
                     tool_calls.extend(chunk.tool_calls)
                 if chunk.done:
                     tok_speed = chunk.tokens_per_second
                     eval_tokens = chunk.eval_count
 
-        # Print the final full panel exactly once after Live cleanly erases its temporary buffer.
+        # Print the final full card exactly once after Live cleanly erases its temporary buffer.
         full_text = "".join(content_parts)
         if header_shown and full_text:
-            self.ui.console.print(self.ui.render_response_panel(full_text, streaming=False))
+            elapsed = time.monotonic() - t_start
+            if user_prompt:
+                self.ui.console.print(
+                    self.ui.render_turn_card(
+                        user_prompt=user_prompt,
+                        assistant_content=full_text,
+                        streaming=False,
+                        tok_per_sec=tok_speed,
+                        elapsed=elapsed,
+                    )
+                )
+            else:
+                self.ui.console.print(self.ui.render_response_panel(full_text, streaming=False))
 
         return full_text, "".join(thinking_parts), tool_calls, tok_speed, eval_tokens
 

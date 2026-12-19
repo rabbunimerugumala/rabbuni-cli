@@ -926,7 +926,6 @@ def _run_repl(
             continue
 
         try:
-            ui.print_user_message(cleaned)
             agent.run_turn(cleaned, live_stream=live_stream)
         except KeyboardInterrupt:
             ui.print_warning("\nInterrupted.")

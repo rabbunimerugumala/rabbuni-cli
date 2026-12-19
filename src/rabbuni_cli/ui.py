@@ -373,17 +373,77 @@ class TerminalUI:
     def render_markdown(self, content: str) -> Markdown:
         return Markdown(content, code_theme=self.theme.code_theme, hyperlinks=True)
 
-    def render_response_panel(self, content: str, *, streaming: bool = False) -> Group:
-        """Render an assistant answer in a clean, borderless full-width flow for easy copy-paste."""
+    def render_response_panel(self, content: str, *, streaming: bool = False) -> Panel:
+        """Render an assistant answer inside a sleek rounded card matching the active theme."""
         t = self.theme
+        status = f" [{t.muted}]· streaming…[/]" if streaming else ""
+        title = f"[bold {t.primary}]✦[/] [bold {t.secondary}]rabbuni[/]{status}"
+        subtitle = (
+            f"[{t.muted}]{self.config.model}[/]"
+            if self.is_mobile
+            else f"[{t.muted}]{self.config.provider}:{self.config.model}[/]"
+        )
+        return Panel(
+            self.render_markdown(content),
+            title=title,
+            title_align="left",
+            subtitle=subtitle,
+            subtitle_align="right",
+            border_style=t.primary if streaming else t.border,
+            box=box.ROUNDED,
+            padding=(0, 1) if self.is_mobile else (1, 2),
+        )
+
+    def render_turn_card(
+        self,
+        *,
+        user_prompt: str,
+        assistant_content: str = "",
+        thinking_renderable: Any = None,
+        streaming: bool = False,
+        tok_per_sec: float = 0.0,
+        elapsed: float = 0.0,
+        steps: int = 1,
+    ) -> Panel:
+        """Render a unified Q&A card with BOTH the full prompt and full answer inside one box."""
+        t = self.theme
+        body_parts: List[Any] = [Text(user_prompt.strip(), style=t.text)]
+        body_parts.append(Rule(style=t.border, characters="─"))
+
         header = Text()
         header.append("✦ ", style=f"bold {t.primary}")
         header.append("rabbuni", style=f"bold {t.secondary}")
-        model_label = self.config.model if self.is_mobile else f"{self.config.provider}:{self.config.model}"
-        header.append(f"  {model_label}", style=t.muted)
         if streaming:
             header.append("  · streaming…", style=f"italic {t.primary}")
-        return Group(header, Text(""), self.render_markdown(content))
+        body_parts.append(header)
+
+        if assistant_content.strip():
+            body_parts.append(Text(""))
+            body_parts.append(self.render_markdown(assistant_content))
+        elif thinking_renderable is not None:
+            body_parts.append(Text(""))
+            body_parts.append(thinking_renderable)
+
+        model_tag = self.config.model if self.is_mobile else f"{self.config.provider}:{self.config.model}"
+        sub_parts: List[str] = [model_tag]
+        if tok_per_sec > 0:
+            sub_parts.append(f"{tok_per_sec:.1f} tok/s")
+        if elapsed > 0:
+            sub_parts.append(f"{elapsed:.1f}s")
+        if steps > 1:
+            sub_parts.append(f"{steps} steps")
+        subtitle = f"[{t.muted}]{' · '.join(sub_parts)}[/]"
+
+        return Panel(
+            Group(*body_parts),
+            title=f"[bold {t.primary}]● you[/]",
+            title_align="left",
+            subtitle=subtitle,
+            subtitle_align="right",
+            border_style=t.primary if streaming else t.secondary,
+            box=box.ROUNDED,
+            padding=(0, 1) if self.is_mobile else (0, 2),
+        )
 
     def print_prompt_rule(self) -> None:
         """Draw a subtle themed divider above the dark-mode prompt without auto-wrapping."""

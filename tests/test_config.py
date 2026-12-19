@@ -146,3 +146,32 @@ def test_user_message_box_renders_cleanly() -> None:
         assert "● you" in out
         assert "Explain Python decorators" in out
         assert all(len(line) <= width for line in out.splitlines())
+
+
+def test_unified_turn_card_contains_prompt_and_answer() -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rabbuni_cli.ui import TerminalUI, build_rich_theme
+
+    cfg = Config(theme="rose", model="qwen2.5:7b")
+    for width in (38, 62, 96):
+        buf = StringIO()
+        ui = TerminalUI(cfg, console=Console(file=buf, width=width, theme=build_rich_theme(cfg.get_theme())))
+        ui.console.print(
+            ui.render_turn_card(
+                user_prompt="hi",
+                assistant_content="Hello! How can I assist you today?",
+                streaming=False,
+                tok_per_sec=10.1,
+                elapsed=16.6,
+            )
+        )
+        out = buf.getvalue()
+        assert "● you" in out
+        assert "hi" in out
+        assert "✦ rabbuni" in out
+        assert "Hello! How can I assist you today?" in out
+        assert "10.1 tok/s" in out
+        assert all(len(line) <= width for line in out.splitlines())
