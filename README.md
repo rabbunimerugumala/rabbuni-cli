@@ -18,7 +18,7 @@ Built by **Rabbuni Merugumala** — zero cloud fees, 100% private, rich Markdown
 
 | Feature | What you get |
 |---|---|
-| **Claude-CLI-style Terminal UI** | Geometric logo banner, rounded panels, live streaming Markdown, syntax-highlighted code blocks, aligned tables, spinners, and bottom status toolbar. |
+| **Rich Terminal UI** | Geometric logo banner, rounded panels, live streaming Markdown, syntax-highlighted code blocks, aligned tables, spinners, and bottom status toolbar. |
 | **4 Built-in Color Themes** | `ocean` (default cyan/violet), `emerald`, `amber`, and `rose` — switch live with `/theme <name>`. |
 | **Local Ollama Integration** | Auto-detects installed Ollama binary & models (even offline via disk manifest scan), sets `num_ctx` cleanly, displays tokens/sec speed, and supports `/start` to launch `ollama serve`. |
 | **Native Tool-Calling Loop** | Autonomous multi-step loop with loop protection (`max_steps`), tool-call cards, reasoning/thinking panel support, and automatic chat-only fallback for non-tool models. |

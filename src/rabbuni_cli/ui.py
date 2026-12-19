@@ -1,4 +1,4 @@
-"""Rich terminal UI for Rabbuni CLI — Claude-CLI-grade layout, Markdown, code, tables, diffs."""
+"""Rich terminal UI for Rabbuni CLI — clean layout, live Markdown, code, tables, and diffs."""
 
 from __future__ import annotations
 
