@@ -175,3 +175,14 @@ def test_unified_turn_card_contains_prompt_and_answer() -> None:
         assert "Hello! How can I assist you today?" in out
         assert "10.1 tok/s" in out
         assert all(len(line) <= width for line in out.splitlines())
+
+
+def test_bottom_toolbar_style_has_no_reverse_video() -> None:
+    from rabbuni_cli.cli import _build_pt_style
+
+    for theme_name in THEMES:
+        style = _build_pt_style(Config(theme=theme_name))
+        for cls_name in ("bottom-toolbar", "bottom-toolbar.text", "toolbar-bar", "toolbar-accent", "toolbar-sep"):
+            attrs = style.get_attrs_for_style_str(f"class:{cls_name}")
+            assert attrs.reverse is not True, f"{cls_name} had reverse=True on theme {theme_name}"
+            assert attrs.bgcolor and attrs.bgcolor != "default", f"{cls_name} missing dark bgcolor on {theme_name}"

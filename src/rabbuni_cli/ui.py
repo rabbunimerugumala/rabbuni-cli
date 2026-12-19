@@ -236,6 +236,9 @@ class TerminalUI:
                 text.append(line[6:], style=f"bold {row_colors[idx]}")
         return text
 
+    def _build_banner_width(self) -> int:
+        return shutil.get_terminal_size((self.console.width or 80, 24)).columns
+
     @property
     def is_mobile(self) -> bool:
         """True on narrow terminals (Termux, mobile SSH, narrow split panes)."""
@@ -542,10 +545,23 @@ class TerminalUI:
         )
 
     def print_prompt_rule(self) -> None:
-        """Draw a subtle themed divider above the dark-mode prompt without auto-wrapping."""
+        """Draw a subtle themed divider matching the current terminal width."""
         t = self.theme
-        cols = max(10, (self.console.width or 80) - 1)
+        cols = max(10, shutil.get_terminal_size((self.console.width or 80, 24)).columns - 1)
         self.console.print(Text("─" * cols, style=t.border), no_wrap=True, overflow="crop")
+
+    def erase_last_lines(self, count: int = 1) -> None:
+        """Erase the last N printed lines cleanly on VT100-capable terminals (removes temp rule)."""
+        if count <= 0:
+            return
+        file = getattr(self.console, "file", None)
+        if file is None or not getattr(file, "isatty", lambda: False)():
+            return
+        try:
+            file.write("\x1b[1A\x1b[2K" * count)
+            file.flush()
+        except OSError:
+            pass
 
     def print_user_message(self, content: str) -> None:
         """Render the submitted question in a crisp rounded box linked visually to its answer."""
@@ -696,6 +712,7 @@ class TerminalUI:
             ("/mode <ask|auto>", "Toggle confirmation prompts (ask or auto-approve)"),
             ("/theme <name>", "Switch color theme: ocean, emerald, amber, rose"),
             ("/textcolor <color|reset>", "Customize output body text color"),
+            ("/banner", "Redraw startup banner to fit resized terminal"),
             ("/memory [add <text>|clear]", "View, add to, or clear personal MEMORY.md"),
             ("/save [name]", "Save the current conversation session"),
             ("/load <name>", "Load a previously saved session"),

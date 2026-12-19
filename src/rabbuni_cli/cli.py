@@ -16,7 +16,7 @@ from typing import Iterable, List, Optional
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text import HTML, FormattedText, to_formatted_text
+from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PTStyle
@@ -65,6 +65,7 @@ SLASH_COMMANDS = {
     "/mode": "Switch approval mode: /mode <ask|auto>",
     "/theme": "Switch theme: ocean | emerald | amber | rose",
     "/textcolor": "Set output text color: /textcolor <color|reset>",
+    "/banner": "Redraw the startup banner to fit current window size",
     "/memory": "Manage MEMORY.md: /memory [add <text>|clear]",
     "/save": "Save current session: /save [name]",
     "/load": "Load saved session: /load <name>",
@@ -142,26 +143,27 @@ def _build_pt_style(config: Config) -> PTStyle:
     t = config.get_theme()
     return PTStyle.from_dict(
         {
-            # Typed prompt line (comfortable dark-mode colors)
-            "": t.text,
-            "prompt": f"bold {t.primary}",
-            "prompt-sym": f"bold {t.success}",
-            "placeholder": f"italic {t.muted}",
-            # Bottom divider line (transparent bg) + sleek single-line dark status bar
-            "bottom-toolbar": "bg:default",
-            "toolbar-rule": f"bg:default {t.border}",
-            "toolbar-bar": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
-            "toolbar-accent": f"bg:{t.toolbar_bg} bold {t.primary}",
-            "toolbar-warn": f"bg:{t.toolbar_bg} bold {t.warning}",
-            "toolbar-ok": f"bg:{t.toolbar_bg} bold {t.success}",
-            # Dark-mode autocomplete dropdown menu (replaces bright default CMD popup)
-            "completion-menu": f"bg:{t.toolbar_bg} {t.toolbar_fg}",
-            "completion-menu.completion": f"bg:{t.toolbar_bg} {t.text}",
-            "completion-menu.completion.current": f"bg:{t.menu_active_bg} bold {t.primary}",
-            "completion-menu.meta.completion": f"bg:{t.toolbar_bg} {t.muted}",
-            "completion-menu.meta.completion.current": f"bg:{t.menu_active_bg} {t.secondary}",
-            "scrollbar.background": f"bg:{t.toolbar_bg}",
-            "scrollbar.button": f"bg:{t.border}",
+            # Typed prompt line (comfortable dark-mode colors, never inverted)
+            "": f"noreverse {t.text}",
+            "prompt": f"noreverse bold {t.primary}",
+            "prompt-sym": f"noreverse bold {t.success}",
+            "placeholder": f"noreverse italic {t.muted}",
+            # Sleek flat dark status bar (explicit noreverse prevents prompt_toolkit white/pink glare!)
+            "bottom-toolbar": f"noreverse bg:{t.toolbar_bg} {t.toolbar_fg}",
+            "bottom-toolbar.text": f"noreverse bg:{t.toolbar_bg} {t.toolbar_fg}",
+            "toolbar-bar": f"noreverse bg:{t.toolbar_bg} {t.toolbar_fg}",
+            "toolbar-accent": f"noreverse bg:{t.toolbar_bg} bold {t.primary}",
+            "toolbar-warn": f"noreverse bg:{t.toolbar_bg} bold {t.warning}",
+            "toolbar-ok": f"noreverse bg:{t.toolbar_bg} bold {t.success}",
+            "toolbar-sep": f"noreverse bg:{t.toolbar_bg} {t.border}",
+            # Dark-mode autocomplete dropdown menu
+            "completion-menu": f"noreverse bg:{t.toolbar_bg} {t.toolbar_fg}",
+            "completion-menu.completion": f"noreverse bg:{t.toolbar_bg} {t.text}",
+            "completion-menu.completion.current": f"noreverse bg:{t.menu_active_bg} bold {t.primary}",
+            "completion-menu.meta.completion": f"noreverse bg:{t.toolbar_bg} {t.muted}",
+            "completion-menu.meta.completion.current": f"noreverse bg:{t.menu_active_bg} {t.secondary}",
+            "scrollbar.background": f"noreverse bg:{t.toolbar_bg}",
+            "scrollbar.button": f"noreverse bg:{t.border}",
         }
     )
 
@@ -632,6 +634,18 @@ def _handle_slash_command(
         ui.print_success(f"Updated API base URL to [bold]{config.api_base_url}[/bold].")
         return True
 
+    if cmd == "/banner":
+        online = agent.client.is_running()
+        version = agent.client.get_version() if online else None
+        models = agent.client.list_models(include_disk_fallback=not config.is_remote_api())
+        ui.print_banner(
+            ollama_online=online,
+            ollama_version=version,
+            model_count=len(models),
+            memory_loaded=bool(load_memory()),
+        )
+        return True
+
     if cmd == "/textcolor":
         if not arg:
             shown = config.text_color or f"theme default ({config.get_theme().text})"
@@ -766,19 +780,19 @@ def _format_toolbar_html(
         tail = f" │ {mode} │ {turns}t"
         m = _fit(model, max_len - len(tail) - 2)
         return HTML(
-            f"<toolbar-bar> <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
-            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t </toolbar-bar>"
+            f" <toolbar-accent>{html_lib.escape(m)}</toolbar-accent>"
+            f"<toolbar-sep> │ </toolbar-sep><{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f"<toolbar-sep> │ </toolbar-sep><toolbar-bar>{turns}t</toolbar-bar> "
         )
 
     if cols < 76:
         tail = f" │ {mode} │ {turns}t │ {theme_name}"
         head = _fit(f"{provider}:{model}", max_len - len(tail) - 4)
         return HTML(
-            f"<toolbar-bar> <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>"
-            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t"
-            f" │ {html_lib.escape(theme_name)} </toolbar-bar>"
+            f" <toolbar-accent>{html_lib.escape(head)}</toolbar-accent>"
+            f"<toolbar-sep> │ </toolbar-sep><{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f"<toolbar-sep> │ </toolbar-sep><toolbar-bar>{turns}t</toolbar-bar>"
+            f"<toolbar-sep> │ </toolbar-sep><toolbar-bar>{html_lib.escape(theme_name)}</toolbar-bar> "
         )
 
     # Wide layout: drop optional cwd / ctx segments cleanly if space is tight
@@ -790,37 +804,38 @@ def _format_toolbar_html(
     ]
     base_tail = "".join(segments)
     cwd_budget = max_len - len(base_tail) - len(f" {provider}:{model} ") - 5
+    sep = "<toolbar-sep> │ </toolbar-sep>"
     if cwd_budget >= 10:
         cwd_short = _fit(cwd_name, min(24, cwd_budget - 3))
         tail = f"{base_tail} │ {cwd_short}"
         tail_html = (
-            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t"
-            f" │ ~{est_tokens}/{num_ctx} ctx"
-            f" │ theme:{html_lib.escape(theme_name)}"
-            f" │ {html_lib.escape(cwd_short)}"
+            f"{sep}<{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f"{sep}<toolbar-bar>{turns}t</toolbar-bar>"
+            f"{sep}<toolbar-bar>~{est_tokens}/{num_ctx} ctx</toolbar-bar>"
+            f"{sep}<toolbar-bar>theme:{html_lib.escape(theme_name)}</toolbar-bar>"
+            f"{sep}<toolbar-bar>{html_lib.escape(cwd_short)}</toolbar-bar>"
         )
     else:
         tail = base_tail
         tail_html = (
-            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t"
-            f" │ ~{est_tokens}/{num_ctx} ctx"
-            f" │ theme:{html_lib.escape(theme_name)}"
+            f"{sep}<{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f"{sep}<toolbar-bar>{turns}t</toolbar-bar>"
+            f"{sep}<toolbar-bar>~{est_tokens}/{num_ctx} ctx</toolbar-bar>"
+            f"{sep}<toolbar-bar>theme:{html_lib.escape(theme_name)}</toolbar-bar>"
         )
 
     head_budget = max_len - len(tail) - 4
     if head_budget < 8:
         tail = f" │ {mode} │ {turns}t │ theme:{theme_name}"
         tail_html = (
-            f" │ <{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
-            f" │ {turns}t"
-            f" │ theme:{html_lib.escape(theme_name)}"
+            f"{sep}<{mode_cls}>{html_lib.escape(mode)}</{mode_cls}>"
+            f"{sep}<toolbar-bar>{turns}t</toolbar-bar>"
+            f"{sep}<toolbar-bar>theme:{html_lib.escape(theme_name)}</toolbar-bar>"
         )
         head_budget = max_len - len(tail) - 4
 
     head = _fit(f"{provider}:{model}", max(1, head_budget))
-    return HTML(f"<toolbar-bar> <toolbar-accent> {html_lib.escape(head)} </toolbar-accent>{tail_html} </toolbar-bar>")
+    return HTML(f" <toolbar-accent>{html_lib.escape(head)}</toolbar-accent>{tail_html} ")
 
 
 def _run_repl(
@@ -858,11 +873,11 @@ def _run_repl(
         key_bindings=kb,
     )
 
-    def bottom_toolbar() -> FormattedText:
+    def bottom_toolbar() -> HTML:
         cols = shutil.get_terminal_size((80, 24)).columns
         est = estimate_tokens(agent.messages)
         cwd_name = Path.cwd().name or str(Path.cwd())
-        bar_html = _format_toolbar_html(
+        return _format_toolbar_html(
             cols=cols,
             provider=config.provider,
             model=config.model,
@@ -873,19 +888,14 @@ def _run_repl(
             theme_name=config.theme,
             cwd_name=cwd_name,
         )
-        # Single clean bottom border line directly under the input field, then status bar
-        rule_line = "─" * max(10, cols - 1)
-        fragments: List[tuple[str, str]] = [("class:toolbar-rule", f"{rule_line}\n")]
-        fragments.extend(to_formatted_text(bar_html))
-        return FormattedText(fragments)
 
-    need_rule = True
+    rule_visible = False
     while True:
         try:
             cols = shutil.get_terminal_size((80, 24)).columns
-            if need_rule:
+            if not rule_visible:
                 ui.print_prompt_rule()
-                need_rule = False
+                rule_visible = True
             sys.stdout.flush()
             if cols < 52:
                 prompt_text = HTML("<prompt>r</prompt><prompt-sym>❯</prompt-sym> ")
@@ -907,7 +917,7 @@ def _run_repl(
             )
         except KeyboardInterrupt:
             ui.print_info("Use [bold]/exit[/bold] or Ctrl+D to quit.")
-            need_rule = True
+            rule_visible = False
             continue
         except EOFError:
             ui.print_info("Goodbye!")
@@ -919,8 +929,10 @@ def _run_repl(
         if cleaned.lower() in ("exit", "quit"):
             ui.print_info("Goodbye!")
             break
+        if rule_visible:
+            ui.erase_last_lines(1)
+            rule_visible = False
         if cleaned.startswith("/"):
-            need_rule = True
             if not _handle_slash_command(cleaned, agent, config, client, ui):
                 break
             continue
@@ -931,7 +943,6 @@ def _run_repl(
             ui.print_warning("\nInterrupted.")
         except OllamaError as exc:
             ui.print_error(str(exc))
-        need_rule = True
 
     return 0
 
