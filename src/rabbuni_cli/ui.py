@@ -751,15 +751,15 @@ class TerminalUI:
         chosen = verse or get_daily_verse(now=now, randomize=randomize)
 
         body = Text()
-        body.append("✦ ", style=f"bold {t.success}")
-        body.append(headline, style=f"bold {t.primary}")
-        body.append(f"\n{dt_line}", style=t.muted)
+        body.append(dt_line, style=t.muted)
         body.append(f"\n\n{wish}", style=t.text)
         body.append(f'\n\n"{chosen.text}"', style=f"italic {t.toolbar_fg}")
         body.append(f"\n— {chosen.reference}", style=f"bold {t.secondary}")
 
         if self.is_mobile:
             rule_w = max(18, self._live_width() - 1)
+            header = Text.assemble(("✦ ", f"bold {t.success}"), (headline, f"bold {t.primary}"))
+            self.console.print(header)
             self.console.print(body)
             self.console.print(Text("─" * rule_w, style=t.border), no_wrap=True, overflow="crop")
             self.console.print()
@@ -768,7 +768,7 @@ class TerminalUI:
         self.console.print(
             Panel(
                 body,
-                title=f"[bold {t.success}]✦[/] [bold {t.secondary}]Daily Blessing & Verse[/]",
+                title=f"[bold {t.success}]✦[/] [bold {t.primary}]{headline}[/]",
                 title_align="left",
                 border_style=t.border,
                 box=box.ROUNDED,
