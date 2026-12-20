@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="Rabbuni CLI Icon" width="144" />
+<img src="https://raw.githubusercontent.com/rabbunimerugumala/rabbuni-cli/main/assets/icon.png" alt="Rabbuni CLI Icon" width="144" />
 
 # Rabbuni CLI
 
