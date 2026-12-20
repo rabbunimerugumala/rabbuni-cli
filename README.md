@@ -201,8 +201,8 @@ rabbuni --model qwen2.5:7b --theme amber "explain this repository"
 | `rabbuni "<prompt>"` | Run a single prompt and exit |
 | `rabbuni setup` | Interactive setup wizard (name, provider, URL, hidden API key, model, theme, mode) |
 | `rabbuni doctor` | Full system diagnostics (Python, Ollama, API endpoint, masked key, models, icon) |
-| `rabbuni greeting [random]` | Print today's time-aware greeting, date/time, wish & daily Bible verse |
-| `rabbuni autostart <on\|off\|status>` | Automatically launch `rabbuni` when you sign in after powering on your laptop (Windows Startup shortcut with custom icon) |
+| `rabbuni greeting [--wait\|random]` | Standalone Daily Greeting window (separate from chat) — shows time-aware wish, live date/time & Bible verse |
+| `rabbuni autostart <on\|off\|status>` | Automatically open ONLY the clean Daily Greeting on laptop sign-in (press Enter to close, `n` for another verse, `r` to launch chat) |
 | `rabbuni models` | List available models (local Ollama or active API endpoint) |
 | `rabbuni config show` | Display all current settings (API key is always masked) |
 | `rabbuni config set <key> <value>` | Update `provider`, `model`, `api_base_url`, `api_key`, `ollama_url`, `theme`, `mode`, `num_ctx`, `temperature`, `owner_name` |

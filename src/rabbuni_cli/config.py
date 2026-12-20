@@ -210,7 +210,7 @@ class Config:
     text_color: str = ""  # Optional custom output text color override (e.g. "cyan", "#A7F3D0")
     mode: str = "ask"  # "ask" (confirm risky tools) or "auto"
     show_thinking: bool = True
-    show_daily_greeting: bool = True
+    show_daily_greeting: bool = False  # Separate from chat; auto-start runs `rabbuni greeting --wait`
     owner_name: str = field(default_factory=detect_default_user_name)
     system_prompt: str = ""
     timeout_seconds: float = 180.0

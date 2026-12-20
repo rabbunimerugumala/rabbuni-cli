@@ -49,3 +49,8 @@ def test_daily_greeting_renders_on_mobile_and_desktop() -> None:
         assert "December 19, 2026" in out
         assert "—" in out
         assert all(len(line) <= width for line in out.splitlines())
+
+
+def test_greeting_defaults_separate_from_chat() -> None:
+    cfg = Config()
+    assert cfg.show_daily_greeting is False

@@ -1118,10 +1118,10 @@ def _handle_autostart_subcommand(args: List[str], ui: TerminalUI) -> int:
         rabbuni_cmd = shutil.which("rabbuni") or "rabbuni"
         if wt_exe:
             target = wt_exe
-            shortcut_args = f'cmd /k "{rabbuni_cmd}"'
+            shortcut_args = f'cmd /c "{rabbuni_cmd}" greeting --wait'
         else:
             target = "cmd.exe"
-            shortcut_args = f'/k "{rabbuni_cmd}"'
+            shortcut_args = f'/c "{rabbuni_cmd}" greeting --wait'
 
         def _ps_quote(value: str) -> str:
             return value.replace("'", "''")
@@ -1132,7 +1132,7 @@ def _handle_autostart_subcommand(args: List[str], ui: TerminalUI) -> int:
             f"$sc.TargetPath = '{_ps_quote(target)}'; "
             f"$sc.Arguments = '{_ps_quote(shortcut_args)}'; "
             f"$sc.WorkingDirectory = '{_ps_quote(str(Path.home()))}'; "
-            "$sc.Description = 'Rabbuni CLI — Daily greeting, verse & personal terminal assistant'; "
+            "$sc.Description = 'Rabbuni Daily Greeting — Time-aware wish & Bible verse'; "
             + (f"$sc.IconLocation = '{_ps_quote(str(icon_path))}'; " if icon_path.exists() else "")
             + "$sc.Save()"
         )
@@ -1147,16 +1147,50 @@ def _handle_autostart_subcommand(args: List[str], ui: TerminalUI) -> int:
         if proc.returncode == 0 and shortcut_path.exists():
             launcher = "Windows Terminal" if wt_exe else "Command Prompt"
             ui.print_success(
-                f"Auto-start turned [bold]ON[/bold]! Rabbuni CLI will open in {launcher} "
+                f"Auto-start turned [bold]ON[/bold]! Only the clean Daily Greeting opens in {launcher} "
                 f"every time you sign in.\n  Shortcut: {shortcut_path}"
             )
-            ui.print_info("To disable anytime: [bold]rabbuni autostart off[/bold]")
+            ui.print_info("Your AI chat stays separate — open it anytime with: [bold]rabbuni[/bold]")
+            ui.print_info("To disable auto-start anytime: [bold]rabbuni autostart off[/bold]")
             return 0
         ui.print_error(f"Could not create Startup shortcut: {proc.stderr.strip() or proc.stdout.strip()}")
         return 1
 
     ui.print_info("Usage: rabbuni autostart <on|off|status>")
     return 1
+
+
+def _run_standalone_greeting(ui: TerminalUI, *, randomize: bool = False, wait: bool = False) -> str:
+    """Display ONLY the clean daily greeting & Bible verse screen (separate from AI chat)."""
+    t = ui.theme
+    if not wait:
+        ui.print_daily_greeting(randomize=randomize)
+        return "exit"
+
+    first_random = randomize
+    while True:
+        if sys.stdout.isatty():
+            sys.stdout.write("\x1b[2J\x1b[H")
+            sys.stdout.flush()
+        ui.console.print()
+        ui.print_daily_greeting(randomize=first_random)
+        first_random = False
+        ui.console.print(
+            f"  [{t.muted}]Press [bold {t.primary}]Enter[/] to close · "
+            f"[bold {t.secondary}]n[/] another verse · "
+            f"[bold {t.success}]r[/] open Rabbuni CLI: [/]",
+            end="",
+        )
+        try:
+            choice = input().strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return "exit"
+        if choice == "n":
+            first_random = True
+            continue
+        if choice in ("r", "chat", "cli"):
+            return "chat"
+        return "exit"
 
 
 def main(argv: Optional[List[str]] = None) -> None:
@@ -1173,8 +1207,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     if raw_args and raw_args[0] == "setup":
         raise SystemExit(_run_setup_wizard(config, client, ui))
     if raw_args and raw_args[0] == "greeting":
-        ui.print_daily_greeting(randomize=("random" in raw_args[1:]))
-        raise SystemExit(0)
+        flags = set(raw_args[1:])
+        action = _run_standalone_greeting(
+            ui,
+            randomize=("random" in flags),
+            wait=("--wait" in flags or "-w" in flags),
+        )
+        if action != "chat":
+            raise SystemExit(0)
+        raw_args = []
     if raw_args and raw_args[0] == "autostart":
         raise SystemExit(_handle_autostart_subcommand(raw_args[1:], ui))
     if raw_args and raw_args[0] == "models":
